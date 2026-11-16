@@ -83,7 +83,7 @@ fn rowWidth(item: Item) f32 {
 }
 
 /// Called when the outermost popup of a menu goes away.
-const CloseFn = *const fn (ctx: ?*anyopaque, window: siv.Window) void;
+pub const CloseFn = *const fn (ctx: ?*anyopaque, window: siv.Window) void;
 
 /// One open popup.  Lives with the popup window's root node.
 const Popup = struct {
@@ -684,4 +684,18 @@ pub fn popover(txn: siv.Txn, parent: siv.Node, label: []const u8, opts: PopoverO
 /// Closes the popup `opener` (a menu button, dropdown or popover) has open.
 pub fn closePopup(opener: siv.Node) void {
     if (widget.get(Opener, opener)) |self| self.close();
+}
+
+/// Opens a panel under `anchor` that `build` fills, as a popover does, for
+/// widgets that bring their own (a colour swatch's picker).  `on_close` runs
+/// when it goes away.  Returns false if it could not open.
+pub fn openPanel(window: siv.Window, anchor: siv.Node, ctx: ?*anyopaque, build: BuildFn, on_close: ?CloseFn) bool {
+    return open(window, anchor, .{
+        .source = .{ .items = &.{} },
+        .owner = anchor,
+        .build_ctx = ctx,
+        .build_fn = build,
+        .close_ctx = ctx,
+        .close_fn = on_close,
+    }) != null;
 }

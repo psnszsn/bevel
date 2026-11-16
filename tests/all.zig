@@ -6,4 +6,5 @@ test {
     _ = @import("text.zig");
     _ = @import("menu.zig");
     _ = @import("panel.zig");
+    _ = @import("color.zig");
 }

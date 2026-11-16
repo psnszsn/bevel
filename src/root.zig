@@ -16,6 +16,7 @@ const number_mod = @import("number.zig");
 const text_mod = @import("text.zig");
 const menu_mod = @import("menu.zig");
 const panel_mod = @import("panel.zig");
+const color_mod = @import("color.zig");
 
 pub const draw = @import("draw.zig");
 pub const widget = @import("widget.zig");
@@ -79,3 +80,11 @@ pub const List = panel_mod.List;
 pub const listItem = panel_mod.listItem;
 pub const treeItem = panel_mod.treeItem;
 pub const TreeItem = panel_mod.TreeItem;
+
+pub const Rgba = color_mod.Rgba;
+pub const Hsv = color_mod.Hsv;
+pub const colorSwatch = color_mod.colorSwatch;
+pub const colorPicker = color_mod.colorPicker;
+pub const colorOf = color_mod.colorOf;
+pub const setColor = color_mod.setColor;
+pub const parseHex = color_mod.parseHex;

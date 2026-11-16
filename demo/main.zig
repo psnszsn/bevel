@@ -115,6 +115,12 @@ fn buildSidebar(txn: siv.Txn, parent: siv.Node) !void {
     _ = bws.label(txn, frame, "Surface", .{ .dim = true });
     _ = bws.slider(txn, frame, .{ .label = "Metallic", .value = 1 });
 
+    const colour = bws.panel(txn, side, "Colour", .{ .icon = .color });
+    const swatches = bws.row(txn, colour.body, .{});
+    _ = bws.colorSwatch(txn, swatches, .{ .color = .{ 0.8, 0.25, 0.1, 1 }, .label = "Base Color" });
+    _ = bws.colorSwatch(txn, swatches, .{ .color = .{ 0.1, 0.5, 0.9, 0.4 }, .label = "Tint", .kind = .square });
+    _ = bws.colorPicker(txn, colour.body, .{ .color = .{ 0.2, 0.7, 0.4, 1 }, .alpha = false });
+
     const outliner = bws.panel(txn, side, "Outliner", .{ .icon = .outliner });
     const tree = bws.listBox(txn, outliner.body, .{ .rows = 7, .label = "Scene" });
     const coll = bws.treeItem(txn, tree.content, "Collection", .{ .id = 100, .icon = .outliner_collection });
@@ -234,7 +240,7 @@ pub fn main(init: std.process.Init) !void {
     try siv.appSetDefaultFont(app, bws.metrics.font_family);
 
     var demo: Demo = .{ .app = app, .window = undefined };
-    demo.window = try siv.windowCreate(app, .{ .title = "bw-siv: Blender widgets for siv", .width = 644, .height = 950 });
+    demo.window = try siv.windowCreate(app, .{ .title = "bw-siv: Blender widgets for siv", .width = 644, .height = 1000 });
     try build(&demo);
 
     if (shot_dir) |dir| return screenshots(init.io, init.gpa, &demo, dir);
