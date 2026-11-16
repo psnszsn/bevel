@@ -323,6 +323,15 @@ pub const Ctx = struct {
         siv.drawText(self.d, r.x, y, r.w, str, textStyle(color, alignment));
     }
 
+    /// As `text`, with the font scaled by `scale` (zoomed canvases).
+    pub fn textScaled(self: Ctx, r: Rect, str: []const u8, color: Color, alignment: Align, scale: f32) void {
+        if (str.len == 0 or r.w <= 0 or color.a == 0) return;
+        var style = textStyle(color, alignment);
+        style.font_size = theme_mod.font_size * scale;
+        const y = r.y + (r.h - state.lineHeight() * scale) / 2;
+        siv.drawText(self.d, r.x, y, r.w, str, style);
+    }
+
     /// Draws `icon` centred in `r` at Blender's 16 pixel icon size.
     pub fn icon(self: Ctx, which: icons.Icon, r: Rect, color: Color) void {
         const size = theme_mod.icon_size;

@@ -88,3 +88,6 @@ pub const colorPicker = color_mod.colorPicker;
 pub const colorOf = color_mod.colorOf;
 pub const setColor = color_mod.setColor;
 pub const parseHex = color_mod.parseHex;
+
+pub const nodes = @import("nodes.zig");
+pub const nodeEditor = nodes.nodeEditor;

@@ -15,6 +15,8 @@ const Demo = struct {
     app: siv.App,
     window: siv.Window,
     status: siv.Node = .null,
+    pages: [2]siv.Node = @splat(.null),
+    editor: siv.Node = .null,
     progress: siv.Node = .null,
     light: bool = false,
 };
@@ -90,6 +92,66 @@ fn buildPopover(_: ?*anyopaque, txn: siv.Txn, content: siv.Node) void {
     _ = bws.slider(txn, content, .{ .label = "Strength", .value = 0.8 });
 }
 
+const N = bws.nodes;
+
+var noise_in = [_]N.Socket{
+    .{ .name = "Vector", .type = .vector },
+    .{ .name = "Scale", .value = 5 },
+    .{ .name = "Detail", .value = 2 },
+};
+var ramp_in = [_]N.Socket{.{ .name = "Fac", .value = 0.5 }};
+var bump_in = [_]N.Socket{
+    .{ .name = "Strength", .value = 1 },
+    .{ .name = "Height", .value = 1 },
+};
+var bsdf_in = [_]N.Socket{
+    .{ .name = "Base Color", .type = .color },
+    .{ .name = "Metallic", .value = 0 },
+    .{ .name = "Roughness", .value = 0.5 },
+    .{ .name = "Normal", .type = .vector },
+};
+var out_in = [_]N.Socket{
+    .{ .name = "Surface", .type = .shader },
+    .{ .name = "Volume", .type = .shader },
+};
+var math_in = [_]N.Socket{
+    .{ .name = "Value", .value = 0.5 },
+    .{ .name = "Steps", .type = .int, .value = 4 },
+};
+var graph_nodes = [_]N.Node{
+    .{ .label = "Noise Texture", .x = 0, .y = 60, .color = .{ .r = 0x79, .g = 0x46, .b = 0x1d }, .inputs = &noise_in, .outputs = &.{ .{ .name = "Fac" }, .{ .name = "Color", .type = .color } } },
+    .{ .label = "Color Ramp", .x = 200, .y = 20, .color = .{ .r = 0x1f, .g = 0x5b, .b = 0x7f }, .inputs = &ramp_in, .outputs = &.{.{ .name = "Color", .type = .color }} },
+    .{ .label = "Bump", .x = 200, .y = 150, .color = .{ .r = 0x3c, .g = 0x3c, .b = 0x83 }, .inputs = &bump_in, .outputs = &.{.{ .name = "Normal", .type = .vector }} },
+    .{ .label = "Principled BSDF", .x = 400, .y = 40, .width = 170, .color = .{ .r = 0x2b, .g = 0x65, .b = 0x2b }, .inputs = &bsdf_in, .outputs = &.{.{ .name = "BSDF", .type = .shader }} },
+    .{ .label = "Material Output", .x = 630, .y = 60, .color = .{ .r = 0x4d, .g = 0x12, .b = 0x12 }, .inputs = &out_in },
+    .{ .label = "Math", .x = 0, .y = 240, .color = .{ .r = 0x1f, .g = 0x5b, .b = 0x7f }, .inputs = &math_in, .outputs = &.{.{ .name = "Value" }}, .selected = true },
+};
+var graph_links: [32]N.Link = blk: {
+    var links: [32]N.Link = undefined;
+    links[0] = .{ .from = 0, .out = 0, .to = 1, .in = 0 };
+    links[1] = .{ .from = 0, .out = 0, .to = 2, .in = 1 };
+    links[2] = .{ .from = 1, .out = 0, .to = 3, .in = 0 };
+    links[3] = .{ .from = 2, .out = 0, .to = 3, .in = 3 };
+    links[4] = .{ .from = 3, .out = 0, .to = 4, .in = 0 };
+    break :blk links;
+};
+var graph: N.Graph = .{ .nodes = &graph_nodes, .links = &graph_links, .link_count = 5, .active = 5 };
+
+fn onTab(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+    const demo: *Demo = @ptrCast(@alignCast(user_data));
+    const txn = siv.txnBegin(e.window) catch return .handled;
+    for (demo.pages, 0..) |page, i| siv.setHidden(txn, page, i != e.index);
+    siv.txnCommit(txn) catch {};
+    return .handled;
+}
+
+fn onGraph(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+    const demo: *Demo = @ptrCast(@alignCast(user_data));
+    const changed = N.changedOf(e);
+    if (changed.links) setStatus(demo, e.window, "{d} links", .{graph.link_count});
+    return .handled;
+}
+
 fn buildSidebar(txn: siv.Txn, parent: siv.Node) !void {
     const side = siv.flex(txn, parent, .{ .axis = .column, .gap = 4, .align_items = .stretch });
     siv.setLayout(txn, side, .{
@@ -144,8 +206,16 @@ fn build(demo: *Demo) !void {
     siv.on(txn, bws.menuButton(txn, bar, "File", &file_menu), .select, onCommand, null, demo);
     siv.on(txn, bws.menuButton(txn, bar, "View", &view_menu), .select, onCommand, null, demo);
 
-    _ = bws.tabRow(txn, outer, &.{ "Layout", "Modeling", "Shading" }, .{ .label = "Workspace" });
+    const tabs = bws.tabRow(txn, outer, &.{ "Widgets", "Nodes" }, .{ .label = "Workspace" });
+    siv.on(txn, tabs, .change, onTab, null, demo);
     const columns = siv.flex(txn, outer, .{ .axis = .row, .align_items = .start });
+    demo.pages[0] = columns;
+    demo.pages[1] = siv.flex(txn, outer, .{ .axis = .column, .align_items = .stretch });
+    siv.setLayout(txn, demo.pages[1], .{ .grow = 1 });
+    siv.setHidden(txn, demo.pages[1], true);
+    demo.editor = bws.nodeEditor(txn, demo.pages[1], &graph);
+    siv.setLayout(txn, demo.editor, .{ .grow = 1 });
+    siv.on(txn, demo.editor, .change, onGraph, null, demo);
     const page = bws.column(txn, columns, .{ .gap = 4 });
     siv.setLayout(txn, page, .{
         .width = .{ .unit = .px, .value = 320 },
@@ -290,4 +360,9 @@ fn screenshots(io: std.Io, gpa: std.mem.Allocator, demo: *Demo, dir_path: []cons
     }
     try bws.setTheme(demo.app, bws.Theme.light);
     try capture(io, gpa, demo, dir, "basics-light.png");
+    try bws.setTheme(demo.app, bws.Theme.dark);
+
+    // The Nodes tab.
+    try siv.testClick(demo.window, 120, 38, .primary);
+    try capture(io, gpa, demo, dir, "nodes-dark.png");
 }
