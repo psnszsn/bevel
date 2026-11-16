@@ -16,7 +16,7 @@ const Demo = pages.Demo;
 
 fn onTheme(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
     const demo: *Demo = @ptrCast(@alignCast(user_data));
-    bws.setTheme(demo.app, if (e.index == 1) bws.Theme.light else bws.Theme.dark) catch {};
+    pages.setTheme(demo, e.index == 1);
     return .handled;
 }
 
@@ -47,6 +47,7 @@ fn build(demo: *Demo) !void {
     const theme_row = bws.enumRow(txn, header, &.{ "Dark", "Light" }, .{ .label = "Theme" });
     siv.setLayout(txn, theme_row, .{ .width = .{ .unit = .px, .value = 120 } });
     siv.on(txn, theme_row, .change, onTheme, null, demo);
+    demo.theme_switch = theme_row;
 
     // Side tabs choose the page beside them.
     const middle = siv.flex(txn, outer, .{ .axis = .row, .align_items = .stretch });

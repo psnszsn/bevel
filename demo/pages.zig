@@ -32,6 +32,7 @@ pub const Demo = struct {
     files: bws.FileBrowser = undefined,
     home: []const u8 = "/",
     context_area: siv.Node = .null,
+    theme_switch: siv.Node = .null,
     pie_owner: siv.Node = .null,
 
     pub fn setStatus(demo: *Demo, comptime fmt: []const u8, args: anytype) void {
@@ -163,7 +164,7 @@ fn textPage(demo: *Demo, txn: siv.Txn, page: siv.Node) void {
     _ = bws.label(txn, col, "Click, then press a key. Backspace clears.", .{ .dim = true });
 }
 
-pub const Command = enum(u32) { new, open, save, export_obj, export_gltf, quit, overlays, wireframe, cut, copy, paste };
+pub const Command = enum(u32) { new, open, save, export_obj, export_gltf, quit, overlays, wireframe, cut, copy, paste, theme_dark, theme_light };
 
 const export_menu = [_]bws.MenuItem{
     .{ .label = "Wavefront (.obj)", .id = @intFromEnum(Command.export_obj) },
@@ -184,7 +185,24 @@ pub var view_menu = [_]bws.MenuItem{
     .{ .label = "Overlays", .checked = true, .id = @intFromEnum(Command.overlays) },
     .{ .label = "Wireframe", .checked = false, .id = @intFromEnum(Command.wireframe) },
     .{ .label = "Unavailable", .disabled = true },
+    .separator,
+    .title("Theme"),
+    .{ .label = "Dark", .checked = true, .id = @intFromEnum(Command.theme_dark) },
+    .{ .label = "Light", .checked = false, .id = @intFromEnum(Command.theme_light) },
 };
+
+/// Switches the theme, and keeps the View menu's ticks and the switch in
+/// the menu bar in step with it.
+pub fn setTheme(demo: *Demo, light: bool) void {
+    bws.setTheme(demo.app, if (light) bws.Theme.light else bws.Theme.dark) catch return;
+    for (&view_menu) |*item| {
+        if (item.id == @intFromEnum(Command.theme_dark)) item.checked = !light;
+        if (item.id == @intFromEnum(Command.theme_light)) item.checked = light;
+    }
+    const txn = siv.txnBegin(demo.window) catch return;
+    siv.widgetSetValue(txn, demo.theme_switch, @floatFromInt(@intFromBool(light)));
+    siv.txnCommit(txn) catch {};
+}
 const context_menu = [_]bws.MenuItem{
     .{ .label = "Cut", .shortcut = "Ctrl X", .id = @intFromEnum(Command.cut) },
     .{ .label = "Copy", .icon = .copydown, .shortcut = "Ctrl C", .id = @intFromEnum(Command.copy) },
@@ -223,6 +241,11 @@ pub fn onCommand(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callc
     const command: Command = @enumFromInt(e.index);
     if (command == .quit) {
         siv.appQuit(demo.app) catch {};
+        return .handled;
+    }
+    if (command == .theme_dark or command == .theme_light) {
+        setTheme(demo, command == .theme_light);
+        demo.setStatus("Theme: {s}", .{if (command == .theme_light) "Light" else "Dark"});
         return .handled;
     }
     // The menu shows the items as they are when it opens, so a checkable
