@@ -9,4 +9,5 @@ test {
     _ = @import("color.zig");
     _ = @import("nodes.zig");
     _ = @import("curves.zig");
+    _ = @import("extra.zig");
 }

@@ -1,0 +1,502 @@
+//! Side tabs, area headers, the hotkey field, the normal ball and the
+//! histogram.
+//!
+//! Ported from BUI kit/intern/kit_panel.c, kit_widgets.c and kit_color.c,
+//! which follow Blender's interface_panel.cc (category tabs),
+//! interface_handlers.cc (ui_do_but_HOTKEYEVT) and interface_draw.cc
+//! (ui_draw_but_UNITVEC, ui_draw_but_HISTOGRAM).
+//!
+//! SPDX-License-Identifier: GPL-2.0-or-later
+
+const std = @import("std");
+const siv = @import("siv");
+const draw = @import("draw.zig");
+const theme = @import("theme.zig");
+const state = @import("state.zig");
+const widget = @import("widget.zig");
+const icons = @import("icons.zig");
+const color = @import("color.zig");
+
+const Core = widget.Core;
+const Rect = draw.Rect;
+const Point = draw.Point;
+const Ctx = draw.Ctx;
+
+// ---------------------------------------------------------------------------
+// Side tabs
+
+pub const SideTab = struct {
+    icon: icons.Icon,
+    /// The accessible name, also shown as the tooltip.
+    name: []const u8,
+};
+
+const SideTabs = struct {
+    core: Core = .{},
+    selected: u32 = 0,
+    count: u32 = 0,
+
+    fn drawBack(_: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
+        (Ctx{ .d = d }).fillRect(.{ .x = 0, .y = 0, .w = w, .h = h }, state.theme.tabs_bg);
+    }
+
+    fn itemAt(self: *const SideTabs, index: u32) siv.Node {
+        var n = siv.nodeGetRelated(self.core.node, .first_child);
+        var i: u32 = 0;
+        while (n != .null and i < index) : (i += 1) n = siv.nodeGetRelated(n, .next);
+        return n;
+    }
+
+    fn apply(self: *SideTabs, txn: siv.Txn) void {
+        var n = siv.nodeGetRelated(self.core.node, .first_child);
+        var i: u32 = 0;
+        while (n != .null) : (i += 1) {
+            if (widget.get(SideTabItem, n)) |tab| {
+                const on = i == self.selected;
+                widget.semantics(txn, &tab.core, .tab, .{ .selected = if (on) .on else .off, .position = i + 1, .set_size = self.count, .flags = .{ .focusable = on } });
+                siv.invalidate(txn, n);
+            }
+            n = siv.nodeGetRelated(n, .next);
+        }
+    }
+
+    fn choose(self: *SideTabs, window: siv.Window, index: u32, focus: bool) void {
+        if (index >= self.count or index == self.selected) return;
+        const txn = siv.txnBegin(window) catch return;
+        self.selected = index;
+        self.apply(txn);
+        siv.txnCommit(txn) catch return;
+        if (focus) siv.nodeFocus(self.itemAt(index)) catch {};
+        widget.emitChange(self.core.root, @floatFromInt(index), index);
+    }
+
+    fn onKey(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+        const self = widget.cast(SideTabs, user_data);
+        if (!e.flags.pressed) return .pass;
+        const step: i64 = switch (e.keysym) {
+            .down => 1,
+            .up => -1,
+            else => return .pass,
+        };
+        const next = @as(i64, self.selected) + step;
+        if (next >= 0 and next < self.count) self.choose(e.window, @intCast(next), true);
+        return .handled;
+    }
+
+    fn setValue(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, value: f64) callconv(.c) void {
+        const self = widget.cast(SideTabs, user_data);
+        if (value < 0 or value >= @as(f64, @floatFromInt(self.count)) or value != @floor(value)) {
+            siv.txnFail(txn, .error_invalid_argument);
+            return;
+        }
+        self.selected = @intFromFloat(value);
+        self.apply(txn);
+    }
+
+    fn getValue(user_data: ?*anyopaque, _: siv.Node) callconv(.c) f64 {
+        return @floatFromInt(widget.cast(SideTabs, user_data).selected);
+    }
+};
+
+const SideTabItem = struct {
+    core: Core = .{},
+    index: u32 = 0,
+    icon: icons.Icon = .none,
+
+    const side: f32 = 1.35 * theme.unit;
+
+    fn group(node: siv.Node) ?*SideTabs {
+        return widget.get(SideTabs, siv.nodeGetRelated(node, .parent));
+    }
+
+    fn drawFn(user_data: ?*anyopaque, node: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
+        const self = widget.cast(SideTabItem, user_data);
+        const g = group(node) orelse return;
+        const ctx: Ctx = .{ .d = d };
+        const t = &state.theme;
+        const selected = g.selected == self.index;
+        const r: Rect = .{ .x = 0, .y = 0, .w = w, .h = h };
+        // The selected tab joins the region beside it.
+        if (selected) {
+            ctx.fillRound(r, t.tab.radius(), .left, t.region_bg);
+        } else if (self.core.hover) {
+            ctx.fillRound(r, t.tab.radius(), .left, draw.blend3(t.tabs_bg, t.text, 0.08));
+        }
+        ctx.icon(self.icon, r, if (selected) t.text_hi else t.text.opacity(0.75));
+    }
+
+    fn onPointer(user_data: ?*anyopaque, node: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+        const self = widget.cast(SideTabItem, user_data);
+        if (self.core.track(e)) self.core.redraw(e.window);
+        if (e.phase == .down and e.button == .primary) {
+            if (group(node)) |g| g.choose(e.window, self.index, false);
+        }
+        return .pass;
+    }
+
+    fn measure(_: ?*anyopaque, _: siv.Node, _: *const siv.Constraints) callconv(.c) siv.Size {
+        return .{ .width = side, .height = side };
+    }
+};
+
+/// A vertical strip of icon tabs, as in Blender's properties editor.
+/// Reports `change` with the tab's index.
+pub fn sideTabs(txn: siv.Txn, parent: siv.Node, items: []const SideTab, selected: u32) siv.Node {
+    if (items.len == 0 or selected >= items.len) {
+        siv.txnFail(txn, .error_invalid_argument);
+        return .null;
+    }
+    const outer = siv.stack(txn, parent, .{ .align_x = .stretch, .align_y = .stretch });
+    widget.rigid(txn, outer);
+    const back = siv.canvas(txn, outer, .{ .draw = SideTabs.drawBack });
+    siv.setSemantics(txn, back, .{ .role = .none });
+    const col = siv.flex(txn, outer, .{ .axis = .column, .gap = 1, .align_items = .start });
+    siv.setLayout(txn, col, .{ .padding = .{ .start = 3, .top = 4, .bottom = 4 } });
+    const self = widget.create(SideTabs, txn, col, "Tabs") orelse return .null;
+    self.core.root = outer;
+    self.selected = selected;
+    self.count = @intCast(items.len);
+    siv.setSemantics(txn, col, .{ .role = .tab_list, .label = "Tabs" });
+    siv.onDefault(txn, col, .key, SideTabs.onKey, null, self);
+    siv.setWidget(txn, outer, .{ .user_data = self, .set_value = SideTabs.setValue, .get_value = SideTabs.getValue });
+    for (items, 0..) |item, i| {
+        const node = siv.canvas(txn, col, .{});
+        const tab = widget.create(SideTabItem, txn, node, item.name) orelse return .null;
+        tab.index = @intCast(i);
+        tab.icon = item.icon;
+        siv.setCanvas(txn, node, .{ .user_data = tab, .draw = SideTabItem.drawFn, .measure = SideTabItem.measure });
+        widget.rigid(txn, node);
+        siv.onDefault(txn, node, .pointer, SideTabItem.onPointer, null, tab);
+        siv.setTooltip(txn, node, item.name);
+    }
+    self.apply(txn);
+    return outer;
+}
+
+// ---------------------------------------------------------------------------
+// Area header
+
+fn drawHeaderBack(_: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
+    (Ctx{ .d = d }).fillRect(.{ .x = 0, .y = 0, .w = w, .h = h }, state.theme.area_header);
+}
+
+/// The bar across the top of an editor (Blender's area header).  Returns
+/// the row to add widgets to.
+pub fn areaHeader(txn: siv.Txn, parent: siv.Node) siv.Node {
+    const outer = siv.stack(txn, parent, .{ .align_x = .stretch, .align_y = .stretch });
+    widget.rigid(txn, outer);
+    const back = siv.canvas(txn, outer, .{ .draw = drawHeaderBack });
+    siv.setSemantics(txn, back, .{ .role = .none });
+    const row = siv.flex(txn, outer, .{ .axis = .row, .gap = 4, .align_items = .center });
+    siv.setLayout(txn, row, .{ .padding = .{ .start = 6, .end = 6, .top = 3, .bottom = 3 } });
+    siv.setSemantics(txn, row, .{ .role = .toolbar });
+    return row;
+}
+
+// ---------------------------------------------------------------------------
+// Hotkey field
+
+pub const Hotkey = struct {
+    /// The key as shortcuts see it; `.none` when unset.
+    key: siv.Key = .none,
+    ctrl: bool = false,
+    shift: bool = false,
+    alt: bool = false,
+
+    /// "Ctrl Shift S"
+    pub fn format(self: Hotkey, buf: []u8) []const u8 {
+        if (self.key == .none) return "";
+        var w: std.Io.Writer = .fixed(buf);
+        if (self.ctrl) w.writeAll("Ctrl ") catch {};
+        if (self.shift) w.writeAll("Shift ") catch {};
+        if (self.alt) w.writeAll("Alt ") catch {};
+        const code = @backingInt(self.key);
+        if (code > 32 and code < 127) {
+            w.writeByte(std.ascii.toUpper(@intCast(code))) catch {};
+            return w.buffered();
+        }
+        const name = std.enums.tagName(siv.Key, self.key) orelse "Key";
+        var upper = true;
+        for (name) |ch| {
+            if (ch == '_') {
+                w.writeByte(' ') catch {};
+                upper = true;
+            } else {
+                w.writeByte(if (upper) std.ascii.toUpper(ch) else ch) catch {};
+                upper = false;
+            }
+        }
+        return w.buffered();
+    }
+};
+
+pub const HotkeyOptions = struct {
+    hotkey: Hotkey = .{},
+    /// The accessible name.
+    label: []const u8 = "Shortcut",
+};
+
+fn isModifierKey(key: siv.Key) bool {
+    return switch (key) {
+        .shift_l, .shift_r, .control_l, .control_r, .alt_l, .alt_r, .super_l, .super_r, .caps_lock => true,
+        else => false,
+    };
+}
+
+const HotkeyField = struct {
+    core: Core = .{},
+    hotkey: Hotkey = .{},
+    listening: bool = false,
+
+    fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
+        const self = widget.cast(HotkeyField, user_data);
+        const ctx: Ctx = .{ .d = d };
+        var colors = draw.widgetState(state.theme.textfield, .{ .hover = self.core.hover and !self.listening, .select = self.listening });
+        if (self.listening) colors.swapShade();
+        const p = widget.placement(&self.core);
+        const r = widget.baseRect(&self.core, p, w, h);
+        var base: draw.Base = .init(r, colors.radius(), p.corners);
+        base.emboss = !p.joined_down;
+        base.draw(ctx, colors);
+        var buf: [48]u8 = undefined;
+        const shown = self.hotkey.format(&buf);
+        const tr: Rect = .{ .x = theme.pad, .y = 0, .w = w - 2 * theme.pad, .h = self.core.height };
+        if (self.listening) {
+            ctx.text(tr, "Press a key", colors.text, .center);
+        } else if (shown.len == 0) {
+            ctx.text(tr, "None", colors.text.opacity(0.5), .center);
+        } else {
+            ctx.text(tr, shown, colors.text, .center);
+        }
+    }
+
+    fn setListening(self: *HotkeyField, window: siv.Window, on: bool) void {
+        if (self.listening == on) return;
+        self.listening = on;
+        self.core.redraw(window);
+    }
+
+    fn onActivate(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+        const self = widget.cast(HotkeyField, user_data);
+        self.setListening(e.window, !self.listening);
+        return .handled;
+    }
+
+    fn onFocus(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+        const self = widget.cast(HotkeyField, user_data);
+        if (!e.flags.gained) self.setListening(e.window, false);
+        return .pass;
+    }
+
+    /// While listening, the next key that is not a modifier becomes the
+    /// hotkey.  Escape keeps the old one and Backspace clears it.
+    fn onKey(user_data: ?*anyopaque, node: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+        const self = widget.cast(HotkeyField, user_data);
+        if (!self.listening or !e.flags.pressed or isModifierKey(e.keysym)) return .pass;
+        const old = self.hotkey;
+        if (e.keysym == .backspace) {
+            self.hotkey = .{};
+        } else if (e.keysym != .escape) {
+            const key = if (e.shortcut_key != .none) e.shortcut_key else e.keysym;
+            self.hotkey = .{ .key = key, .ctrl = e.modifiers.ctrl, .shift = e.modifiers.shift, .alt = e.modifiers.alt };
+        }
+        self.listening = false;
+        self.core.redraw(e.window);
+        if (!std.meta.eql(old, self.hotkey)) widget.emitChange(node, 0, 0);
+        return .handled;
+    }
+};
+
+/// A button that records the next key press.  Click it, then press a key.
+/// Reports `change`; read the result with `hotkeyOf`.
+pub fn hotkey(txn: siv.Txn, parent: siv.Node, opts: HotkeyOptions) siv.Node {
+    const self = widget.leaf(HotkeyField, txn, parent, opts.label, 5 * theme.unit, HotkeyField.drawFn, .{}) orelse return .null;
+    self.hotkey = opts.hotkey;
+    const node = self.core.node;
+    widget.semantics(txn, &self.core, .button, .{ .flags = .{ .focusable = true } });
+    siv.onDefault(txn, node, .activate, HotkeyField.onActivate, null, self);
+    siv.onDefault(txn, node, .focus, HotkeyField.onFocus, null, self);
+    // Before the window's shortcuts and the default Enter and Space.
+    siv.on(txn, node, .key, HotkeyField.onKey, null, self);
+    return node;
+}
+
+pub fn hotkeyOf(node: siv.Node) Hotkey {
+    const self = widget.get(HotkeyField, node) orelse return .{};
+    return self.hotkey;
+}
+
+// ---------------------------------------------------------------------------
+// Normal ball
+
+pub const NormalOptions = struct {
+    direction: [3]f32 = .{ 0, 0, 1 },
+    /// Side, in units.
+    size: f32 = 4,
+    /// The accessible name.
+    label: []const u8 = "Direction",
+    disabled: bool = false,
+};
+
+const NormalBall = struct {
+    core: Core = .{},
+    direction: [3]f32 = .{ 0, 0, 1 },
+    side: f32 = 0,
+
+    fn measure(user_data: ?*anyopaque, _: siv.Node, _: *const siv.Constraints) callconv(.c) siv.Size {
+        const self = widget.cast(NormalBall, user_data);
+        return .{ .width = self.side, .height = self.side };
+    }
+
+    fn onPointer(user_data: ?*anyopaque, node: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+        const self = widget.cast(NormalBall, user_data);
+        if (self.core.disabled) return .pass;
+        const changed = self.core.track(e);
+        if (self.core.pressed and (e.phase == .down or e.phase == .move)) {
+            const radius = self.side * 0.5 - 2;
+            var nx = (e.x - self.side / 2) / radius;
+            var ny = -(e.y - self.side / 2) / radius;
+            const dist = std.math.hypot(nx, ny);
+            if (dist > 1) {
+                nx /= dist;
+                ny /= dist;
+            }
+            self.direction = .{ nx, ny, @sqrt(@max(0, 1 - nx * nx - ny * ny)) };
+            self.core.redraw(e.window);
+            widget.emitChange(node, 0, 0);
+            return .handled;
+        }
+        if (changed) self.core.redraw(e.window);
+        return .pass;
+    }
+
+    /// A sphere lit from `direction`.  The shading is a few hundred small
+    /// quads, each one colour, which is smooth at this size.
+    fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
+        const self = widget.cast(NormalBall, user_data);
+        const ctx: Ctx = .{ .d = d };
+        const c: Point = .{ .x = w / 2, .y = h / 2 };
+        const radius = @min(w, h) * 0.5 - 2;
+        ctx.circle(c, radius + 1.5, .gray(26));
+        const base: f32 = if (self.core.disabled) 0.4 else 0.75;
+        const dir = self.direction;
+
+        siv.drawEllipse(d, .{ .x = c.x - radius, .y = c.y - radius, .width = 2 * radius, .height = 2 * radius });
+        siv.drawPushClip(d, .{});
+        const cells: usize = 28;
+        const step = 2 * radius / @as(f32, @floatFromInt(cells));
+        for (0..cells) |iy| {
+            for (0..cells) |ix| {
+                const nx = (@as(f32, @floatFromInt(ix)) + 0.5) / @as(f32, @floatFromInt(cells)) * 2 - 1;
+                const ny = -((@as(f32, @floatFromInt(iy)) + 0.5) / @as(f32, @floatFromInt(cells)) * 2 - 1);
+                if (nx * nx + ny * ny > 1.15) continue;
+                const nz = @sqrt(@max(0, 1 - nx * nx - ny * ny));
+                const lit = @max(0, nx * dir[0] + ny * dir[1] + nz * dir[2]);
+                const v = base * (0.25 + 0.75 * lit) + 0.25 * std.math.pow(f32, lit, 24);
+                ctx.fillRect(.{
+                    .x = c.x - radius + @as(f32, @floatFromInt(ix)) * step,
+                    .y = c.y - radius + @as(f32, @floatFromInt(iy)) * step,
+                    .w = step + 0.5,
+                    .h = step + 0.5,
+                }, color.toColor(.{ v, v, v }, 1));
+            }
+        }
+        siv.drawPop(d);
+        if (self.core.hover and !self.core.disabled) ctx.ring(c, radius + 1.5, state.theme.text.opacity(0.4), 1);
+    }
+};
+
+/// A lit sphere that shows a direction; drag on it to aim.  Reports
+/// `change`; read the direction with `directionOf`.
+pub fn normalBall(txn: siv.Txn, parent: siv.Node, opts: NormalOptions) siv.Node {
+    const node = siv.canvas(txn, parent, .{});
+    const self = widget.create(NormalBall, txn, node, opts.label) orelse return .null;
+    self.direction = opts.direction;
+    self.side = opts.size * theme.unit;
+    self.core.disabled = opts.disabled;
+    siv.setCanvas(txn, node, .{ .user_data = self, .draw = NormalBall.drawFn, .measure = NormalBall.measure });
+    widget.rigid(txn, node);
+    widget.semantics(txn, &self.core, .slider, .{});
+    siv.setCursor(txn, node, .crosshair);
+    siv.onDefault(txn, node, .pointer, NormalBall.onPointer, null, self);
+    return node;
+}
+
+pub fn directionOf(node: siv.Node) [3]f32 {
+    const self = widget.get(NormalBall, node) orelse return .{ 0, 0, 1 };
+    return self.direction;
+}
+
+// ---------------------------------------------------------------------------
+// Histogram
+
+pub const HistogramOptions = struct {
+    /// Bin heights from 0 to 1.  With `channels` 3, red, green and blue
+    /// interleaved.  Borrowed: must outlive the widget.
+    bins: []const f32,
+    channels: u2 = 1,
+    /// Height, in units.
+    height: f32 = 5,
+    label: []const u8 = "Histogram",
+};
+
+const Histogram = struct {
+    core: Core = .{},
+    bins: []const f32 = &.{},
+    channels: u2 = 1,
+
+    fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
+        const self = widget.cast(Histogram, user_data);
+        const ctx: Ctx = .{ .d = d };
+        const t = &state.theme;
+        const r: Rect = .{ .x = 0, .y = 0, .w = w, .h = h };
+        const rad = t.regular.radius();
+        ctx.fillRound(r, rad, .all, .gray(31));
+        siv.drawRoundedRect(d, r.toSiv(), .{ .top_left = rad, .top_right = rad, .bottom_right = rad, .bottom_left = rad });
+        siv.drawPushClip(d, .{});
+        const grid = draw.Color.white.opacity(0.06);
+        for (1..4) |k| {
+            const f = @as(f32, @floatFromInt(k)) / 4;
+            ctx.fillRect(.{ .x = @floor(w * f + 0.5), .y = 0, .w = 1, .h = h }, grid);
+            ctx.fillRect(.{ .x = 0, .y = @floor(h * f + 0.5), .w = w, .h = 1 }, grid);
+        }
+        const channels: usize = @max(1, self.channels);
+        const n = self.bins.len / channels;
+        if (n >= 2) {
+            const channel_colors = [4]draw.Color{ .gray(230), .{ .r = 242, .g = 89, .b = 89 }, .{ .r = 102, .g = 217, .b = 102 }, .{ .r = 115, .g = 140, .b = 255 } };
+            for (0..channels) |ch| {
+                const col = if (channels == 3) channel_colors[ch + 1] else channel_colors[0];
+                for ([_]bool{ true, false }) |filled| {
+                    if (filled) siv.drawMoveTo(d, 0, h);
+                    for (0..n) |i| {
+                        const v = std.math.clamp(self.bins[i * channels + ch], 0, 1);
+                        const x = w * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n - 1));
+                        const y = h * (1 - v);
+                        if (!filled and i == 0) siv.drawMoveTo(d, x, y) else siv.drawLineTo(d, x, y);
+                    }
+                    if (filled) {
+                        siv.drawLineTo(d, w, h);
+                        siv.drawClose(d);
+                        siv.drawFill(d, .{ .color = col.opacity(0.35).toSiv() }, .{});
+                    } else {
+                        siv.drawStroke(d, .{ .width = 1, .join = .round }, .{ .color = col.opacity(0.9).toSiv() });
+                    }
+                }
+            }
+        }
+        siv.drawPop(d);
+        ctx.strokeRound(r.inset(0.5), rad, .all, t.regular.outline, 1);
+    }
+};
+
+/// A histogram of one channel, or of red, green and blue overlaid.
+/// Invalidate it (`siv.invalidate`) after changing the bins.
+pub fn histogram(txn: siv.Txn, parent: siv.Node, opts: HistogramOptions) siv.Node {
+    const self = widget.leaf(Histogram, txn, parent, opts.label, 6 * theme.unit, Histogram.drawFn, .{ .interactive = false }) orelse return .null;
+    self.bins = opts.bins;
+    self.channels = opts.channels;
+    self.core.height = opts.height * theme.unit;
+    self.core.emboss = false;
+    widget.semantics(txn, &self.core, .image, .{});
+    return self.core.node;
+}

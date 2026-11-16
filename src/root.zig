@@ -99,5 +99,29 @@ pub const colorRamp = curves.colorRamp;
 pub const Curve = curves.Curve;
 pub const curveMapping = curves.curveMapping;
 
+const extra = @import("extra.zig");
+pub const SideTab = extra.SideTab;
+pub const sideTabs = extra.sideTabs;
+pub const areaHeader = extra.areaHeader;
+pub const Hotkey = extra.Hotkey;
+pub const hotkey = extra.hotkey;
+pub const hotkeyOf = extra.hotkeyOf;
+pub const normalBall = extra.normalBall;
+pub const directionOf = extra.directionOf;
+pub const histogram = extra.histogram;
+
+const overlay = @import("overlay.zig");
+pub const menuSearch = overlay.menuSearch;
+pub const PieItem = overlay.PieItem;
+pub const openPie = overlay.openPie;
+pub const search = @import("search.zig");
+
+const files = @import("files.zig");
+pub const FileBrowser = files.FileBrowser;
+pub const fileBrowser = files.fileBrowser;
+pub const Bookmark = files.Bookmark;
+pub const formatSize = files.formatSize;
+pub const listClear = panel_mod.listClear;
+
 pub const nodes = @import("nodes.zig");
 pub const nodeEditor = nodes.nodeEditor;

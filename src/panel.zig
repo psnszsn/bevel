@@ -466,6 +466,8 @@ pub const ItemOptions = struct {
     disabled: bool = false,
     /// Tree rows: starts expanded.
     expanded: bool = true,
+    /// Shown dimmed at the right, such as a file's size.
+    detail: []const u8 = "",
 };
 
 pub const TreeItem = struct {
@@ -484,6 +486,7 @@ const ListItem = struct {
     expanded: bool = true,
     children: siv.Node = .null,
     selected: bool = false,
+    detail: []const u8 = "",
 
     const arrow_w: f32 = theme.unit * 0.8;
 
@@ -538,7 +541,13 @@ const ListItem = struct {
         } else {
             x += 0.5 * theme.pad;
         }
-        ctx.text(.{ .x = x, .y = 0, .w = @max(0, w - x - 0.5 * theme.pad), .h = h }, self.core.label, colors.text, .left);
+        var text_w = @max(0, w - x - 0.5 * theme.pad);
+        if (self.detail.len > 0) {
+            const dw = state.textWidth(self.detail) + theme.pad;
+            ctx.text(.{ .x = x, .y = 0, .w = text_w, .h = h }, self.detail, colors.text.opacity(0.6), .right);
+            text_w = @max(0, text_w - dw);
+        }
+        ctx.text(.{ .x = x, .y = 0, .w = text_w, .h = h }, self.core.label, colors.text, .left);
     }
 
     fn onPointer(user_data: ?*anyopaque, node: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
@@ -559,7 +568,13 @@ const ListItem = struct {
     fn build(txn: siv.Txn, parent: siv.Node, label: []const u8, opts: ItemOptions, depth: u32, expandable: bool) ?*ListItem {
         const icon_w: f32 = if (opts.icon != .none) theme.unit else 0;
         const min_w = @as(f32, @floatFromInt(depth)) * theme.unit + arrow_w + icon_w + state.textWidth(label) + 2 * theme.pad;
-        const self = widget.leaf(ListItem, txn, parent, label, min_w, drawFn, .{ .interactive = false }) orelse return null;
+        var tail: [512]u8 = undefined;
+        const both = std.fmt.bufPrint(&tail, "{s}{s}", .{ label, opts.detail }) catch label;
+        const self = widget.leaf(ListItem, txn, parent, both, min_w, drawFn, .{ .interactive = false }) orelse return null;
+        if (both.len > label.len) {
+            self.detail = self.core.label[label.len..];
+            self.core.label = self.core.label[0..label.len];
+        }
         self.id = opts.id;
         self.icon = opts.icon;
         self.depth = depth;
@@ -608,4 +623,18 @@ pub fn treeItem(txn: siv.Txn, parent: siv.Node, label: []const u8, opts: ItemOpt
     self.children = children;
     siv.setHidden(txn, children, !opts.expanded);
     return .{ .row = self.core.node, .children = children };
+}
+
+/// Removes every row of a list, to fill it again.
+pub fn listClear(txn: siv.Txn, list: List) void {
+    var n = siv.nodeGetRelated(list.content, .first_child);
+    while (n != .null) {
+        const next = siv.nodeGetRelated(n, .next);
+        siv.remove(txn, n);
+        n = next;
+    }
+    if (widget.get(ListState, list.content)) |st| {
+        st.selected = null;
+        st.selected_node = .null;
+    }
 }

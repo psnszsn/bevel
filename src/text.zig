@@ -124,6 +124,9 @@ const TextField = struct {
             },
             // Escape and Tab leave the field; everything else is typing.
             .escape, .tab, .iso_left_tab => return .pass,
+            // A single line has no use for these: a list under the field
+            // (menu search) moves its highlight with them.
+            .up, .down => return if (self.multiline) .stop else .pass,
             else => return .stop,
         }
     }
