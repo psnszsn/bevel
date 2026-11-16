@@ -152,6 +152,21 @@ fn onGraph(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c
     return .handled;
 }
 
+var demo_ramp: bws.ColorRamp = blk: {
+    var r: bws.ColorRamp = .default;
+    r.pos[2] = 0.45;
+    r.col[2] = .{ 0.9, 0.35, 0.1, 1 };
+    r.len = 3;
+    r.active = 2;
+    break :blk r;
+};
+var demo_curve: bws.Curve = blk: {
+    var c: bws.Curve = .default;
+    c.pts[2] = .{ 0.35, 0.6 };
+    c.len = 3;
+    break :blk c;
+};
+
 fn buildSidebar(txn: siv.Txn, parent: siv.Node) !void {
     const side = siv.flex(txn, parent, .{ .axis = .column, .gap = 4, .align_items = .stretch });
     siv.setLayout(txn, side, .{
@@ -182,6 +197,10 @@ fn buildSidebar(txn: siv.Txn, parent: siv.Node) !void {
     _ = bws.colorSwatch(txn, swatches, .{ .color = .{ 0.8, 0.25, 0.1, 1 }, .label = "Base Color" });
     _ = bws.colorSwatch(txn, swatches, .{ .color = .{ 0.1, 0.5, 0.9, 0.4 }, .label = "Tint", .kind = .square });
     _ = bws.colorPicker(txn, colour.body, .{ .color = .{ 0.2, 0.7, 0.4, 1 }, .alpha = false });
+
+    const ramps = bws.panel(txn, side, "Ramp and Curve", .{ .icon = .fcurve });
+    _ = bws.colorRamp(txn, ramps.body, &demo_ramp);
+    _ = bws.curveMapping(txn, ramps.body, &demo_curve, .{ .height = 5 });
 
     const outliner = bws.panel(txn, side, "Outliner", .{ .icon = .outliner });
     const tree = bws.listBox(txn, outliner.body, .{ .rows = 7, .label = "Scene" });
@@ -310,7 +329,7 @@ pub fn main(init: std.process.Init) !void {
     try siv.appSetDefaultFont(app, bws.metrics.font_family);
 
     var demo: Demo = .{ .app = app, .window = undefined };
-    demo.window = try siv.windowCreate(app, .{ .title = "bw-siv: Blender widgets for siv", .width = 644, .height = 1000 });
+    demo.window = try siv.windowCreate(app, .{ .title = "bw-siv: Blender widgets for siv", .width = 644, .height = 1180 });
     try build(&demo);
 
     if (shot_dir) |dir| return screenshots(init.io, init.gpa, &demo, dir);

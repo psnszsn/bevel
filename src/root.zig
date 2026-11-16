@@ -93,5 +93,11 @@ pub const colorOf = color_mod.colorOf;
 pub const setColor = color_mod.setColor;
 pub const parseHex = color_mod.parseHex;
 
+const curves = @import("curves.zig");
+pub const ColorRamp = curves.ColorRamp;
+pub const colorRamp = curves.colorRamp;
+pub const Curve = curves.Curve;
+pub const curveMapping = curves.curveMapping;
+
 pub const nodes = @import("nodes.zig");
 pub const nodeEditor = nodes.nodeEditor;

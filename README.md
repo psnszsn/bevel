@@ -65,11 +65,10 @@ Widgets follow siv's conventions:
 | Text | `textField`, `searchField` around a siv editor |
 | Menus | `menuBar`, `menuButton` with submenus, `dropdown`, `popover`, `openMenu` |
 | Panels | `panel` (collapsible, nested), `tabRow`, `listBox` with `listItem` and `treeItem` |
-| Colour | `colorSwatch`, `colorPicker` (wheel or square; RGB, HSV, hex; alpha) |
+| Colour | `colorSwatch`, `colorPicker` (wheel or square; RGB, HSV, hex; alpha), `colorRamp`, `curveMapping` |
 | Nodes | `nodeEditor`: move, select, box select, link, pick up and cut links, input fields, pan, zoom (wheel or touchpad pinch), grid snap, collapse |
 
-Not ported from `bw` yet: the colour ramp, curve mapping, normal ball and
-histogram; the file browser; pie menus and menu search; the hotkey field;
+Not ported from `bw` yet: the normal ball and histogram; the file browser; pie menus and menu search; the hotkey field;
 side tabs and area headers; dragging panels to reorder them; Blender's
 multi-value drag across number fields; the eyedropper.
 
@@ -80,7 +79,7 @@ src/theme.zig, theme_presets.zig   Blender's Dark and Light themes and metrics
 src/draw.zig                       the widget base, state colours and shapes, on a siv canvas
 src/widget.zig                     state kept with nodes, hover and press, joined corners
 src/input.zig                      number drag, snap, format and parse rules
-src/basic.zig, number.zig, text.zig, menu.zig, panel.zig, color.zig, nodes.zig
+src/basic.zig, number.zig, text.zig, menu.zig, panel.zig, color.zig, curves.zig, nodes.zig
 assets/icons                       Blender's icons as SVG, named for siv's icon lookup
 demo/                              the demo and its screenshot mode
 tests/                             headless tests that drive widgets as a user would
