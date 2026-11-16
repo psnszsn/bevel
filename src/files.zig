@@ -84,7 +84,8 @@ pub const FileBrowser = struct {
 
     fn join(self: *const FileBrowser, buf: []u8, child: []const u8) ?[]const u8 {
         const p = self.path.items;
-        return std.fmt.bufPrint(buf, "{s}{s}{s}", .{ p, if (p.len > 1) "/" else "", child }) catch null;
+        const sep = if (p.len > 0 and p[p.len - 1] != '/') "/" else "";
+        return std.fmt.bufPrint(buf, "{s}{s}{s}", .{ p, sep, child }) catch null;
     }
 
     /// Reads the folder: folders first, then files, each by name.

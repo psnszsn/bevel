@@ -152,3 +152,19 @@ test "file browser: lists a folder, filters, and reports the chosen file" {
     try std.testing.expectEqual(1, rec.count);
     try std.testing.expect(std.mem.endsWith(u8, fb.chosen(), "/bw-zoom-in-symbolic.svg"));
 }
+
+test "file browser: a one-character folder gets a separator" {
+    var t = try h.Harness.init();
+    defer t.deinit();
+    var fb = try bws.FileBrowser.init(std.testing.allocator, std.testing.io, ".");
+    defer fb.deinit();
+    const txn = try siv.txnBegin(t.window);
+    _ = bws.fileBrowser(txn, t.page, &fb, .{ .rows = 2 });
+    try siv.txnCommit(txn);
+    try t.settle();
+    try t.click(.text_input, "File Name");
+    try siv.testType(t.window, "a.zig");
+    try t.settle();
+    try t.click(.button, "Open");
+    try std.testing.expectEqualStrings("./a.zig", fb.chosen());
+}
