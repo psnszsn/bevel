@@ -4,7 +4,9 @@
 //!   click to select, Shift+click to extend, drag empty space to box select.
 //! - Drag from a socket to make a link; drag a linked input to pick the
 //!   link up again.  An input takes one link.
-//! - Drag an unlinked input's field to change its value (Shift finer).
+//! - An unlinked input's field works as a number field does: drag to change
+//!   its value (Shift finer, Ctrl snaps), click its arrows to step, click
+//!   its middle to type a value.
 //! - Middle drag pans; Ctrl+middle drag, the wheel or a touchpad pinch zoom
 //!   about the pointer; Ctrl+secondary drag cuts links.
 //! - A two-finger scroll on a touchpad pans, and zooms with Ctrl held, as
@@ -14,8 +16,7 @@
 //!
 //! The graph belongs to the application; the widget edits it in place and
 //! reports what changed as a `change` event whose index holds `Changed`.
-//! After changing the graph itself, the application invalidates the editor
-//! (`siv.invalidate`).
+//! After changing the graph itself, the application calls `invalidate`.
 //!
 //! Ported from BUI kit/intern/kit_nodes.c, which follows Blender's
 //! space_node: node_draw.cc (node_update_basis, node_draw_basis, the dot
@@ -30,6 +31,9 @@ const draw = @import("draw.zig");
 const theme = @import("theme.zig");
 const state = @import("state.zig");
 const widget = @import("widget.zig");
+const number = @import("number.zig");
+const rules = @import("input.zig");
+const edit = @import("edit.zig");
 
 const Core = widget.Core;
 const Rect = draw.Rect;
@@ -438,11 +442,74 @@ const Editor = struct {
     p: Persist = .{},
     /// Where the pointer was last seen: scroll events do not say.
     pointer: Point = .{},
+    /// The input field under the pointer, and which part of it.
+    hot: ?SocketRef = null,
+    hot_zone: number.Zone = .middle,
+    /// The field whose value is being typed.
+    typing: ?SocketRef = null,
+    overlay: edit.Overlay = .{},
     w: f32 = 0,
     h: f32 = 0,
 
     fn rect(self: *const Editor) Rect {
         return .{ .x = 0, .y = 0, .w = self.w, .h = self.h };
+    }
+
+    /// An input field's rectangle on the canvas.
+    fn fieldRect(n: *const Node, k: usize, xf: Xform) Rect {
+        const s = xf.s;
+        const m = node_dys * s;
+        const hh = node_dy * s;
+        return .{ .x = xf.x(n.x) + m, .y = xf.y(n.socketY(true, k)) - hh * 0.5, .w = @max(0, n.width * s - 2 * m), .h = hh };
+    }
+
+    fn handleWidth(r: Rect) f32 {
+        return @min(@floor(r.w / 3), @floor(r.h * 0.7));
+    }
+
+    fn zoneAt(r: Rect, x: f32) number.Zone {
+        const hw = handleWidth(r);
+        return if (x < r.x + hw) .left else if (x >= r.x + r.w - hw) .right else .middle;
+    }
+
+    fn sameRef(a: ?SocketRef, b: ?SocketRef) bool {
+        const x = a orelse return b == null;
+        const y = b orelse return false;
+        return x.node == y.node and x.k == y.k and x.input == y.input;
+    }
+
+    /// Arrow clicks step by this much, as a number field's do.
+    fn stepOf(in: *const Socket) f32 {
+        return if (in.type == .int) 1 else 0.1;
+    }
+
+    /// Opens an editor over a field, as a click on a number field does.
+    fn beginTyping(self: *Editor, window: siv.Window, ref: SocketRef, xf: Xform) void {
+        const n = &self.graph.nodes[ref.node];
+        const in = &n.inputs[ref.k];
+        var buf: [32]u8 = undefined;
+        const text = rules.formatValue(&buf, in.value orelse 0, in.type == .int, 3, "");
+        self.typing = ref;
+        self.overlay.beginAt(window, &self.core, text, state.theme.textfield.text_sel, self, endTyping, .{ .rect = fieldRect(n, ref.k, xf), .scale = xf.s });
+        if (!self.overlay.active()) self.typing = null;
+    }
+
+    fn endTyping(ctx: ?*anyopaque, window: siv.Window, text: ?[]const u8) void {
+        const self = widget.cast(Editor, ctx);
+        const ref = self.typing orelse return;
+        self.typing = null;
+        var result: Changed = .{};
+        if (text) |typed| if (ref.node < self.graph.nodes.len and ref.k < self.graph.nodes[ref.node].inputs.len) {
+            const in = &self.graph.nodes[ref.node].inputs[ref.k];
+            if (rules.parseValue(typed, "")) |v| {
+                const nv: f32 = if (in.type == .int) @trunc(@as(f32, @floatCast(v))) else @floatCast(v);
+                if (in.value != nv) {
+                    in.value = nv;
+                    result.value = true;
+                }
+            }
+        };
+        self.done(window, result);
     }
 
     fn measure(_: ?*anyopaque, _: siv.Node, c: *const siv.Constraints) callconv(.c) siv.Size {
@@ -456,7 +523,7 @@ const Editor = struct {
     fn done(self: *Editor, window: siv.Window, changed: Changed) void {
         self.core.redraw(window);
         if (changed.any()) {
-            _ = siv.nodeEmit(self.core.node, .{ .type = .change, .index = @bitCast(changed), .target = self.core.node }) catch {};
+            _ = siv.nodeEmit(self.core.root, .{ .type = .change, .index = @bitCast(changed), .target = self.core.root }) catch {};
         }
     }
 
@@ -537,8 +604,22 @@ const Editor = struct {
                 }
                 siv.nodeFocus(node) catch {};
             },
+            .leave => {
+                if (self.hot == null) return .pass;
+                self.hot = null;
+            },
             .move => {
-                if (p.mode == .none) return .pass;
+                if (p.mode == .none) {
+                    // Hover: the field under the pointer shows its arrows.
+                    const hot = fieldAt(graph, xf, at);
+                    var zone: number.Zone = .middle;
+                    if (hot) |f| zone = zoneAt(fieldRect(&graph.nodes[f.node], f.k, xf), at.x);
+                    if (sameRef(hot, self.hot) and zone == self.hot_zone) return .pass;
+                    self.hot = hot;
+                    self.hot_zone = zone;
+                    self.core.redraw(e.window);
+                    return .pass;
+                }
                 p.cur = at;
                 const dx = at.x - p.press.x;
                 const dy = at.y - p.press.y;
@@ -617,6 +698,24 @@ const Editor = struct {
                     .move => if (!p.dragged and !p.shift) {
                         selectOnly(graph, p.hit, &result);
                     },
+                    // A click on a field without a drag: its arrows step,
+                    // its middle opens it for typing.
+                    .value => if (!p.dragged) {
+                        const ref: SocketRef = .{ .node = p.value_node, .input = true, .k = p.value_sock };
+                        const n = &graph.nodes[ref.node];
+                        const in = &n.inputs[ref.k];
+                        in.value = p.value_start;
+                        switch (zoneAt(fieldRect(n, ref.k, xf), at.x)) {
+                            .left => in.value = p.value_start - stepOf(in),
+                            .right => in.value = p.value_start + stepOf(in),
+                            .middle => {
+                                self.done(e.window, result);
+                                self.beginTyping(e.window, ref, xf);
+                                return .handled;
+                            },
+                        }
+                        result.value = true;
+                    },
                     .box => if (!p.dragged) {
                         selectOnly(graph, null, &result);
                     } else {
@@ -668,6 +767,8 @@ const Editor = struct {
     /// Ctrl held, as in a web browser.
     fn onScroll(user_data: ?*anyopaque, node: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
         const self = widget.cast(Editor, user_data);
+        // The editor over a field would be left behind by the view.
+        self.overlay.finish(e.window, true, true);
         const view = &self.graph.view;
         const size = siv.nodeGetRect(node) catch return .pass;
         const r: Rect = .{ .x = 0, .y = 0, .w = size.width, .h = size.height };
@@ -794,11 +895,17 @@ const Editor = struct {
             drawNoodle(ctx, ends[0], ends[1], from.outputs[l.out].type.tint(), hi, view.zoom, wire);
         }
         // The active node is drawn last, on top.
+        const fields: FieldState = .{
+            .hot = if (p.mode == .none) self.hot else null,
+            .zone = self.hot_zone,
+            .dragging = if (p.mode == .value and p.dragged) .{ .node = p.value_node, .input = true, .k = p.value_sock } else null,
+            .typing = self.typing,
+        };
         for (graph.nodes, 0..) |*n, i| {
-            if (graph.active != i) drawNode(ctx, graph, n, i, xf, r);
+            if (graph.active != i) drawNode(ctx, graph, n, i, xf, r, fields);
         }
         if (graph.active) |a| {
-            if (a < graph.nodes.len) drawNode(ctx, graph, &graph.nodes[a], a, xf, r);
+            if (a < graph.nodes.len) drawNode(ctx, graph, &graph.nodes[a], a, xf, r, fields);
         }
 
         switch (p.mode) {
@@ -869,7 +976,15 @@ fn drawSocket(ctx: Ctx, c: Point, ty: SocketType, s: f32, wire: Color) void {
     ctx.circle(c, radius, ty.tint());
 }
 
-fn drawNode(ctx: Ctx, graph: *const Graph, n: *const Node, index: usize, xf: Xform, clip: Rect) void {
+/// Which input field the pointer is on, is dragging, or is typing in.
+const FieldState = struct {
+    hot: ?SocketRef = null,
+    zone: number.Zone = .middle,
+    dragging: ?SocketRef = null,
+    typing: ?SocketRef = null,
+};
+
+fn drawNode(ctx: Ctx, graph: *const Graph, n: *const Node, index: usize, xf: Xform, clip: Rect, hover: FieldState) void {
     const t = &state.theme;
     const s = xf.s;
     const r: Rect = .{ .x = xf.x(n.x), .y = xf.y(n.y), .w = n.width * s, .h = n.height() * s };
@@ -909,19 +1024,31 @@ fn drawNode(ctx: Ctx, graph: *const Graph, n: *const Node, index: usize, xf: Xfo
                 const value: ?f32 = if (input) n.inputs[k].value else null;
                 if (value != null and graph.inputLink(index, k) == null) {
                     // An unlinked input shows its value in a number field.
-                    const colors = t.num;
-                    var base: draw.Base = .init(row, colors.radius() * s, .all);
-                    base.emboss = false;
-                    base.draw(ctx, colors);
+                    const here: SocketRef = .{ .node = index, .input = true, .k = k };
+                    if (Editor.sameRef(hover.typing, here)) {
+                        // Being typed in: a text field, under the editor.
+                        var tf = draw.widgetState(t.textfield, .{ .select = true });
+                        tf.swapShade();
+                        var tb: draw.Base = .init(row, tf.radius() * s, .all);
+                        tb.emboss = false;
+                        tb.draw(ctx, tf);
+                        drawSocket(ctx, .{ .x = r.x, .y = cy }, ty, s, wire);
+                        continue;
+                    }
+                    const is_hot = Editor.sameRef(hover.hot, here);
+                    const flags: draw.Flags = .{ .hover = is_hot or Editor.sameRef(hover.dragging, here), .select = Editor.sameRef(hover.dragging, here) };
+                    const colors = draw.widgetState(t.num, flags);
+                    number.drawNumberBase(ctx, row, colors.radius() * s, .all, false, colors, flags, if (is_hot) hover.zone else .middle, Editor.handleWidth(row));
                     var buf: [32]u8 = undefined;
                     const shown = if (ty == .int)
                         std.fmt.bufPrint(&buf, "{d}", .{@as(i64, @intFromFloat(value.?))}) catch ""
                     else
                         std.fmt.bufPrint(&buf, "{d:.3}", .{value.?}) catch "";
-                    const pad = 0.4 * theme.unit * s;
+                    // Inset as a number field's text is, clear of the arrows.
+                    const pad = (@floor(0.425 * node_dy) + 0.4 * theme.unit) * s;
                     const tr: Rect = .{ .x = row.x + pad, .y = row.y, .w = @max(0, row.w - 2 * pad), .h = row.h };
                     const vw = state.textWidth(shown) * s;
-                    ctx.textScaled(.{ .x = tr.x, .y = tr.y, .w = @max(0, tr.w - vw - pad), .h = tr.h }, name, colors.text, .left, s);
+                    ctx.textScaled(.{ .x = tr.x, .y = tr.y, .w = @max(0, tr.w - vw - 0.4 * theme.unit * s), .h = tr.h }, name, colors.text, .left, s);
                     ctx.textScaled(tr, shown, colors.text, .right, s);
                 } else {
                     ctx.textScaled(row, name, t.text, if (input) .left else .right, s);
@@ -935,9 +1062,12 @@ fn drawNode(ctx: Ctx, graph: *const Graph, n: *const Node, index: usize, xf: Xfo
 /// The node editor for `graph`, which must outlive it.  Give it a size
 /// with `siv.setLayout`; it fills what it is offered.
 pub fn nodeEditor(txn: siv.Txn, parent: siv.Node, graph: *Graph) siv.Node {
-    const node = siv.canvas(txn, parent, .{});
-    if (node == .null) return node;
+    // A stack, so an editor can sit over a field while its value is typed.
+    const root = siv.stack(txn, parent, .{ .align_x = .stretch, .align_y = .stretch });
+    if (root == .null) return root;
+    const node = siv.canvas(txn, root, .{});
     const self = widget.create(Editor, txn, node, "Node Editor") orelse return .null;
+    self.core.root = root;
     self.graph = graph;
     siv.setCanvas(txn, node, .{ .user_data = self, .draw = Editor.drawFn, .measure = Editor.measure });
     siv.setSemantics(txn, node, .{ .role = .canvas, .label = "Node Editor", .flags = .{ .focusable = true } });
@@ -946,7 +1076,12 @@ pub fn nodeEditor(txn: siv.Txn, parent: siv.Node, graph: *Graph) siv.Node {
     siv.onDefault(txn, node, .scroll, Editor.onScroll, null, self);
     siv.onDefault(txn, node, .gesture, Editor.onGesture, null, self);
     siv.onDefault(txn, node, .key, Editor.onKey, null, self);
-    return node;
+    return root;
+}
+
+/// Redraws the editor after the application changed the graph.
+pub fn invalidate(txn: siv.Txn, editor: siv.Node) void {
+    siv.invalidate(txn, siv.nodeGetRelated(editor, .first_child));
 }
 
 /// What a `change` event from the editor reports.

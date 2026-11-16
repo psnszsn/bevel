@@ -144,3 +144,35 @@ test "node editor: keys select all and ask to delete" {
     try f.t.settle();
     try std.testing.expect(f.seen.changed.delete_requested);
 }
+
+test "node editor: a field's arrows step and its middle takes a typed value" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.t.deinit();
+    const win = f.t.window;
+    // B's Fac field starts 10 units into the node and is 20 tall.
+    const right = f.at(220 + 10 + 3, 25 + 22 + 10);
+    try siv.testClick(win, right[0], right[1], .primary);
+    try f.t.settle();
+    // That was the left arrow: one step of 0.1 down.
+    try std.testing.expectApproxEqAbs(0.4, b_in[1].value.?, 1e-5);
+    try std.testing.expect(f.seen.changed.value);
+
+    const middle = f.at(220 + 50, 25 + 22 + 10);
+    try siv.testClick(win, middle[0], middle[1], .primary);
+    try f.t.settle();
+    _ = try f.t.find(.text_input, "Node Editor");
+    try siv.testType(win, "2.5");
+    try siv.testKey(win, .@"return", .{}, "\r");
+    try f.t.settle();
+    try std.testing.expectEqual(2.5, b_in[1].value.?);
+    try std.testing.expectError(error.NodeNotFound, f.t.find(.text_input, "Node Editor"));
+
+    // Escape keeps the value.
+    try siv.testClick(win, middle[0], middle[1], .primary);
+    try f.t.settle();
+    try siv.testType(win, "9");
+    try siv.testKey(win, .escape, .{}, "");
+    try f.t.settle();
+    try std.testing.expectEqual(2.5, b_in[1].value.?);
+}

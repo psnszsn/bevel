@@ -18,6 +18,13 @@ pub const EndFn = *const fn (ctx: ?*anyopaque, window: siv.Window, text: ?[]cons
 
 pub const max_text = 256;
 
+/// Where the editor goes when it does not cover the whole widget: a
+/// rectangle of the widget, with the text scaled (a zoomed canvas).
+pub const Place = struct {
+    rect: draw.Rect,
+    scale: f32 = 1,
+};
+
 pub const Overlay = struct {
     node: siv.Node = .null,
     core: ?*const widget.Core = null,
@@ -31,22 +38,39 @@ pub const Overlay = struct {
 
     /// Shows the editor with `text` selected and focuses it.
     pub fn begin(self: *Overlay, window: siv.Window, core: *const widget.Core, text: []const u8, color: draw.Color, ctx: ?*anyopaque, end_fn: EndFn) void {
+        self.beginAt(window, core, text, color, ctx, end_fn, null);
+    }
+
+    pub fn beginAt(self: *Overlay, window: siv.Window, core: *const widget.Core, text: []const u8, color: draw.Color, ctx: ?*anyopaque, end_fn: EndFn, place: ?Place) void {
         if (self.active()) return;
         const txn = siv.txnBegin(window) catch return;
         const ed = siv.editor(txn, core.root, .{});
         siv.setText(txn, ed, text);
         siv.setTextStyle(txn, ed, .{
             .family = theme.font_family,
-            .font_size = theme.font_size,
+            .font_size = theme.font_size * (if (place) |p| p.scale else 1),
             .color = color.toSiv(),
             .flags = .{ .no_wrap = true },
         });
-        const top = @floor((core.height - state.lineHeight()) / 2);
-        siv.setLayout(txn, ed, .{
-            .padding = .{ .start = theme.pad, .end = theme.pad, .top = top },
-            .align_x = .stretch,
-            .align_y = .start,
-        });
+        if (place) |p| {
+            const pad = 0.4 * theme.unit * p.scale;
+            siv.setLayout(txn, ed, .{
+                .width = .{ .unit = .px, .value = p.rect.w },
+                .padding = .{ .start = pad, .end = pad, .top = (p.rect.h - state.lineHeight() * p.scale) / 2 },
+                .inset_start = p.rect.x,
+                .inset_top = p.rect.y,
+                .align_x = .start,
+                .align_y = .start,
+                .flags = .{ .inset_start = true, .inset_top = true },
+            });
+        } else {
+            const top = @floor((core.height - state.lineHeight()) / 2);
+            siv.setLayout(txn, ed, .{
+                .padding = .{ .start = theme.pad, .end = theme.pad, .top = top },
+                .align_x = .stretch,
+                .align_y = .start,
+            });
+        }
         siv.setVisual(txn, ed, .{ .flags = .{ .no_focus_ring = true } });
         siv.setSemantics(txn, ed, .{ .role = .text_input, .label = core.label, .flags = .{ .focusable = true } });
         siv.setSelection(txn, ed, @intCast(text.len), 0);

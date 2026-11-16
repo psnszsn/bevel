@@ -122,6 +122,20 @@ fn screenshots(io: std.Io, gpa: std.mem.Allocator, demo: *Demo, dir_path: []cons
     }
     try bws.setTheme(demo.app, bws.Theme.dark);
 
+    // The theme switch at the end of the menu bar.
+    {
+        var found = false;
+        var node: siv.TestNode = .{};
+        try siv.testFind(demo.window, .{ .role = .radio, .name = "Light" }, &found, &node);
+        if (!found) return error.ThemeSwitchNotFound;
+        std.debug.print("Light at {d:.0},{d:.0} {d:.0}x{d:.0}\n", .{ node.bounds.x, node.bounds.y, node.bounds.width, node.bounds.height });
+        try siv.testClick(demo.window, node.bounds.x + node.bounds.width / 2, node.bounds.y + node.bounds.height / 2, .primary);
+        try capture(io, gpa, demo, demo.window, dir, "theme-switched.png");
+        try siv.testFind(demo.window, .{ .role = .radio, .name = "Dark" }, &found, &node);
+        try siv.testClick(demo.window, node.bounds.x + node.bounds.width / 2, node.bounds.y + node.bounds.height / 2, .primary);
+        _ = try siv.testSettle(demo.app, 5000);
+    }
+
     // The File menu with its Export submenu open.
     const txn = try siv.txnBegin(demo.window);
     siv.widgetSetValue(txn, side_tabs, 0);

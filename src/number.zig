@@ -49,7 +49,51 @@ pub const NumberOptions = struct {
     disabled: bool = false,
 };
 
-const Zone = enum(u2) { middle, left, right };
+pub const Zone = enum(u2) { middle, left, right };
+
+/// `widget_numbut`: on hover the field splits into two arrow zones and the
+/// middle, and the one under the pointer lights up.  Shared with the node
+/// editor's input fields.
+pub fn drawNumberBase(ctx: Ctx, r: Rect, rad: f32, corners: draw.Corners, emboss: bool, colors_in: theme.WidgetColors, flags: draw.Flags, hot: Zone, handle_w: f32) void {
+    var colors = colors_in;
+    if (flags.select) colors.swapShade();
+    var base: draw.Base = .init(r, rad, corners);
+    base.emboss = emboss;
+    if (!flags.hover) {
+        base.draw(ctx, colors);
+        return;
+    }
+    const arrow_color: draw.Color = .{ .r = colors.text.r, .g = colors.text.g, .b = colors.text.b, .a = colors.item.a };
+
+    var zc = colors;
+    if (hot == .left) draw.activeColor(&zc);
+    var rz: Rect = .{ .x = r.x, .y = r.y, .w = handle_w + 1, .h = r.h };
+    var zone: draw.Base = .init(rz, rad, corners.intersect(.left));
+    zone.outline = false;
+    zone.emboss = false;
+    zone.draw(ctx, zc);
+    ctx.numberArrow(rz, 0.6, .left, arrow_color);
+
+    zc = colors;
+    if (hot == .right) draw.activeColor(&zc);
+    rz = .{ .x = r.x + r.w - handle_w - 1, .y = r.y, .w = handle_w + 1, .h = r.h };
+    zone = .init(rz, rad, corners.intersect(.right));
+    zone.outline = false;
+    zone.emboss = false;
+    zone.draw(ctx, zc);
+    ctx.numberArrow(rz, 0.6, .right, arrow_color);
+
+    zc = colors;
+    if (hot == .middle) draw.activeColor(&zc);
+    rz = .{ .x = r.x + handle_w - 1, .y = r.y, .w = r.w - 2 * handle_w + 2, .h = r.h };
+    zone = .init(rz, 0, .none);
+    zone.outline = false;
+    zone.emboss = false;
+    zone.draw(ctx, zc);
+
+    base.inner = false;
+    base.draw(ctx, colors);
+}
 
 const Number = struct {
     core: Core = .{},
@@ -343,54 +387,9 @@ const Number = struct {
             self.texts(ctx, w, shown, colors.text);
         } else {
             const colors = draw.widgetState(t.num, flags);
-            self.drawNumber(ctx, r, w, p.corners, emboss, colors, flags);
+            drawNumberBase(ctx, r, colors.radius(), p.corners, emboss, colors, flags, self.zone, self.handleWidth(w));
             self.texts(ctx, w, shown, colors.text);
         }
-    }
-
-    /// `widget_numbut`: on hover the field splits into two arrow zones and
-    /// the middle, and the one under the pointer lights up.
-    fn drawNumber(self: *const Number, ctx: Ctx, r: Rect, w: f32, corners: draw.Corners, emboss: bool, colors_in: theme.WidgetColors, flags: draw.Flags) void {
-        var colors = colors_in;
-        const rad = colors.radius();
-        if (flags.select) colors.swapShade();
-        var base: draw.Base = .init(r, rad, corners);
-        base.emboss = emboss;
-        if (!flags.hover) {
-            base.draw(ctx, colors);
-            return;
-        }
-        const handle_w = self.handleWidth(w);
-        const arrow_color: draw.Color = .{ .r = colors.text.r, .g = colors.text.g, .b = colors.text.b, .a = colors.item.a };
-
-        var zc = colors;
-        if (self.zone == .left) draw.activeColor(&zc);
-        var rz: Rect = .{ .x = r.x, .y = r.y, .w = handle_w + 1, .h = r.h };
-        var zone: draw.Base = .init(rz, rad, corners.intersect(.left));
-        zone.outline = false;
-        zone.emboss = false;
-        zone.draw(ctx, zc);
-        ctx.numberArrow(rz, 0.6, .left, arrow_color);
-
-        zc = colors;
-        if (self.zone == .right) draw.activeColor(&zc);
-        rz = .{ .x = r.x + r.w - handle_w - 1, .y = r.y, .w = handle_w + 1, .h = r.h };
-        zone = .init(rz, rad, corners.intersect(.right));
-        zone.outline = false;
-        zone.emboss = false;
-        zone.draw(ctx, zc);
-        ctx.numberArrow(rz, 0.6, .right, arrow_color);
-
-        zc = colors;
-        if (self.zone == .middle) draw.activeColor(&zc);
-        rz = .{ .x = r.x + handle_w - 1, .y = r.y, .w = r.w - 2 * handle_w + 2, .h = r.h };
-        zone = .init(rz, 0, .none);
-        zone.outline = false;
-        zone.emboss = false;
-        zone.draw(ctx, zc);
-
-        base.inner = false;
-        base.draw(ctx, colors);
     }
 
     /// Label at the left and value at the right, or the value centred.
