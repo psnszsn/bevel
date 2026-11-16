@@ -137,5 +137,26 @@ fn screenshots(io: std.Io, gpa: std.mem.Allocator, demo: *Demo, dir_path: []cons
         try capture(io, gpa, demo, menu, dir, "popup-menu.png");
         const sub = siv.testGetPopup(demo.app);
         if (sub != menu) try capture(io, gpa, demo, sub, dir, "popup-submenu.png");
+        try siv.testKey(sub, .escape, .{}, "");
+        try siv.testKey(menu, .escape, .{}, "");
+        _ = try siv.testSettle(demo.app, 5000);
+    }
+
+    // View > Wireframe, then the View menu again: its tick has flipped.
+    for (0..2) |round| {
+        try siv.testClick(demo.window, 58, 14, .primary);
+        _ = try siv.testSettle(demo.app, 5000);
+        const view = siv.testGetPopup(demo.app);
+        if (view == .null) {
+            std.debug.print("the View menu did not open\n", .{});
+            break;
+        }
+        if (round == 1) {
+            try capture(io, gpa, demo, view, dir, "popup-view-after.png");
+            break;
+        }
+        try siv.testClick(view, 40, 4 + 20 * 2 + 10, .primary);
+        _ = try siv.testSettle(demo.app, 5000);
+        try capture(io, gpa, demo, demo.window, dir, "after-wireframe.png");
     }
 }
