@@ -186,19 +186,19 @@ pub var view_menu = [_]bws.MenuItem{
     .{ .label = "Wireframe", .checked = false, .id = @intFromEnum(Command.wireframe) },
     .{ .label = "Unavailable", .disabled = true },
     .separator,
-    .title("Theme"),
-    .{ .label = "Dark", .checked = true, .id = @intFromEnum(Command.theme_dark) },
-    .{ .label = "Light", .checked = false, .id = @intFromEnum(Command.theme_light) },
+    .{ .label = "Theme", .icon = .color, .submenu = &theme_menu },
+};
+var theme_menu = [_]bws.MenuItem{
+    .{ .label = "Dark", .radio = true, .id = @intFromEnum(Command.theme_dark) },
+    .{ .label = "Light", .radio = false, .id = @intFromEnum(Command.theme_light) },
 };
 
 /// Switches the theme, and keeps the View menu's ticks and the switch in
 /// the menu bar in step with it.
 pub fn setTheme(demo: *Demo, light: bool) void {
     bws.setTheme(demo.app, if (light) bws.Theme.light else bws.Theme.dark) catch return;
-    for (&view_menu) |*item| {
-        if (item.id == @intFromEnum(Command.theme_dark)) item.checked = !light;
-        if (item.id == @intFromEnum(Command.theme_light)) item.checked = light;
-    }
+    theme_menu[0].radio = !light;
+    theme_menu[1].radio = light;
     const txn = siv.txnBegin(demo.window) catch return;
     siv.widgetSetValue(txn, demo.theme_switch, @floatFromInt(@intFromBool(light)));
     siv.txnCommit(txn) catch {};

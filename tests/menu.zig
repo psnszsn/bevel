@@ -225,3 +225,27 @@ test "menu: a click on a title without dragging leaves the menu open" {
     try std.testing.expect(siv.testGetPopup(t.app) != .null);
     try std.testing.expectEqual(0, sel.count);
 }
+
+const radios = [_]bws.MenuItem{ .{ .label = "Dark", .radio = true, .id = 1 }, .{ .label = "Light", .radio = false, .id = 2 } };
+const with_radios = [_]bws.MenuItem{.{ .label = "Theme", .submenu = &radios }};
+
+test "menu: radio items in a submenu report their state and can be chosen" {
+    var t = try h.Harness.init();
+    defer t.deinit();
+    var sel: Selected = .{};
+    const txn = try siv.txnBegin(t.window);
+    const bar = bws.menuBar(txn, t.page);
+    siv.on(txn, bws.menuButton(txn, bar, "View", &with_radios), .select, Selected.handler, null, &sel);
+    try siv.txnCommit(txn);
+    try t.settle();
+
+    try t.click(.button, "View");
+    const popup = siv.testGetPopup(t.app);
+    try clickIn(&t, popup, .menu_item, "Theme");
+    const sub = siv.testGetPopup(t.app);
+    try std.testing.expect(sub != popup);
+    try std.testing.expectEqual(.on, (try h.findIn(sub, .menu_item, "Dark")).checked);
+    try std.testing.expectEqual(.off, (try h.findIn(sub, .menu_item, "Light")).checked);
+    try clickIn(&t, sub, .menu_item, "Light");
+    try std.testing.expectEqual(2, sel.id);
+}

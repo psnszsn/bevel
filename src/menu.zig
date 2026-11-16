@@ -37,6 +37,8 @@ pub const Item = struct {
     shortcut: []const u8 = "",
     /// Shows a checkbox in the icon column.
     checked: ?bool = null,
+    /// Shows a radio button in the icon column: one of a group of choices.
+    radio: ?bool = null,
     disabled: bool = false,
     kind: Kind = .item,
     /// A nested menu, opened beside this row.
@@ -300,6 +302,8 @@ const Row = struct {
                 .labels => ctx.checkmark(.{ .x = 3, .y = 3, .w = h - 6, .h = h - 6 }, color),
                 .items => ctx.icon(if (on) .checkbox_hlt else .checkbox_dehlt, icon_r, color),
             }
+        } else if (item.radio) |on| {
+            ctx.icon(if (on) .radiobut_on else .radiobut_off, icon_r, color);
         } else if (item.icon != .none) {
             ctx.icon(item.icon, icon_r, color);
         }
@@ -412,7 +416,7 @@ fn open(parent_window: siv.Window, anchor: siv.Node, o: OpenOptions) ?*Popup {
                 .item => {
                     row.core.disabled = item.disabled;
                     widget.semantics(txn, &row.core, .menu_item, .{
-                        .checked = if (item.checked) |c| (if (c) .on else .off) else .unset,
+                        .checked = if (item.checked orelse item.radio) |c| (if (c) .on else .off) else .unset,
                     });
                     siv.onDefault(txn, node, .pointer, Row.onPointer, null, row);
                     siv.onDefault(txn, node, .activate, Row.onActivate, null, row);
