@@ -89,5 +89,6 @@ tests/                             headless tests that drive widgets as a user w
 ## Licence
 
 GPL-3.0-or-later; see LICENSE. The widget drawing and input rules are
-ported from BUI and Blender (GPL-2.0-or-later), and the icons and the
-Inter-based interface font come from Blender. siv itself is MIT.
+ported from BUI and Blender (GPL-2.0-or-later), and the icons come from
+Blender. The interface font is Inter (SIL Open Font License). siv itself
+is MIT.
