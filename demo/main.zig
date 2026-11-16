@@ -50,18 +50,62 @@ fn onTheme(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c
     return .handled;
 }
 
+const Command = enum(u32) { new, open, save, export_obj, export_gltf, quit, overlays, wireframe };
+
+const export_menu = [_]bws.MenuItem{
+    .{ .label = "Wavefront (.obj)", .id = @intFromEnum(Command.export_obj) },
+    .{ .label = "glTF 2.0 (.glb)", .id = @intFromEnum(Command.export_gltf) },
+};
+const file_menu = [_]bws.MenuItem{
+    .{ .label = "New", .icon = .file_new, .shortcut = "Ctrl N", .id = @intFromEnum(Command.new) },
+    .{ .label = "Open...", .icon = .file_folder, .shortcut = "Ctrl O", .id = @intFromEnum(Command.open) },
+    .separator,
+    .{ .label = "Save", .icon = .file_tick, .shortcut = "Ctrl S", .id = @intFromEnum(Command.save) },
+    .{ .label = "Export", .icon = .@"export", .submenu = &export_menu },
+    .separator,
+    .{ .label = "Quit", .icon = .quit, .shortcut = "Ctrl Q", .id = @intFromEnum(Command.quit) },
+};
+const view_menu = [_]bws.MenuItem{
+    .title("Viewport"),
+    .{ .label = "Overlays", .checked = true, .id = @intFromEnum(Command.overlays) },
+    .{ .label = "Wireframe", .checked = false, .id = @intFromEnum(Command.wireframe) },
+    .{ .label = "Unavailable", .disabled = true },
+};
+
+fn onCommand(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+    const demo: *Demo = @ptrCast(@alignCast(user_data));
+    const command: Command = @enumFromInt(e.index);
+    if (command == .quit) {
+        siv.appQuit(demo.app) catch {};
+        return .handled;
+    }
+    setStatus(demo, demo.window, "Menu: {s}", .{@tagName(command)});
+    return .handled;
+}
+
+fn buildPopover(_: ?*anyopaque, txn: siv.Txn, content: siv.Node) void {
+    _ = bws.label(txn, content, "Snapping", .{ .dim = true });
+    _ = bws.enumRow(txn, content, &.{ "Increment", "Vertex", "Edge" }, .{ .label = "Snap To" });
+    _ = bws.checkbox(txn, content, "Align Rotation", .{});
+    _ = bws.slider(txn, content, .{ .label = "Strength", .value = 0.8 });
+}
+
 fn build(demo: *Demo) !void {
     const txn = try siv.txnBegin(demo.window);
     errdefer siv.txnAbort(txn);
     const root = siv.windowGetRoot(demo.window);
     siv.setVisual(txn, root, .{ .background_token = .window_bg });
 
-    const page = bws.column(txn, root, .{ .gap = 4 });
+    const outer = siv.flex(txn, root, .{ .axis = .column, .align_items = .stretch });
+    const bar = bws.menuBar(txn, outer);
+    siv.setLayout(txn, bar, .{ .padding = .{ .start = 4, .end = 4, .top = 2, .bottom = 2 } });
+    siv.on(txn, bws.menuButton(txn, bar, "File", &file_menu), .select, onCommand, null, demo);
+    siv.on(txn, bws.menuButton(txn, bar, "View", &view_menu), .select, onCommand, null, demo);
+
+    const page = bws.column(txn, outer, .{ .gap = 4 });
     siv.setLayout(txn, page, .{
         .width = .{ .unit = .px, .value = 320 },
-        .padding = .{ .start = 12, .end = 12, .top = 12, .bottom = 12 },
-        .align_x = .start,
-        .align_y = .start,
+        .padding = .{ .start = 12, .end = 12, .top = 8, .bottom = 12 },
     });
 
     _ = bws.label(txn, page, "Theme", .{ .dim = true });
@@ -117,6 +161,13 @@ fn build(demo: *Demo) !void {
     _ = bws.number(txn, page, .{ .label = "Disabled", .value = 1, .disabled = true });
 
     _ = bws.separator(txn, page, .{});
+    _ = bws.label(txn, page, "Menus", .{ .dim = true });
+    const menus = bws.row(txn, page, .{});
+    const engine = bws.dropdown(txn, menus, &.{ "Eevee", "Workbench", "Cycles" }, .{ .label = "Render Engine", .selected = 2 });
+    siv.on(txn, engine, .change, onChange, null, demo);
+    _ = bws.popover(txn, menus, "Snapping", .{ .icon = .snap_on, .build = buildPopover });
+
+    _ = bws.separator(txn, page, .{});
     _ = bws.label(txn, page, "Text", .{ .dim = true });
     _ = bws.textField(txn, page, .{ .label = "Name", .text = "Cube" });
     _ = bws.searchField(txn, page, .{});
@@ -144,7 +195,7 @@ pub fn main(init: std.process.Init) !void {
     try siv.appSetDefaultFont(app, bws.metrics.font_family);
 
     var demo: Demo = .{ .app = app, .window = undefined };
-    demo.window = try siv.windowCreate(app, .{ .title = "bw-siv: Blender widgets for siv", .width = 344, .height = 840 });
+    demo.window = try siv.windowCreate(app, .{ .title = "bw-siv: Blender widgets for siv", .width = 344, .height = 920 });
     try build(&demo);
 
     if (shot_dir) |dir| return screenshots(init.io, init.gpa, &demo, dir);
@@ -152,14 +203,18 @@ pub fn main(init: std.process.Init) !void {
 }
 
 fn capture(io: std.Io, gpa: std.mem.Allocator, demo: *Demo, dir: std.Io.Dir, name: []const u8) !void {
+    return captureWindow(io, gpa, demo, demo.window, dir, name);
+}
+
+fn captureWindow(io: std.Io, gpa: std.mem.Allocator, demo: *Demo, window: siv.Window, dir: std.Io.Dir, name: []const u8) !void {
     if (!try siv.testSettle(demo.app, 5000)) return error.NotSettled;
     var len: usize = 0;
     var width: u32 = 0;
     var height: u32 = 0;
-    try siv.testCapture(demo.window, &.{}, &len, &width, &height);
+    try siv.testCapture(window, &.{}, &len, &width, &height);
     const pixels = try gpa.alloc(u8, len);
     defer gpa.free(pixels);
-    try siv.testCapture(demo.window, pixels, &len, &width, &height);
+    try siv.testCapture(window, pixels, &len, &width, &height);
 
     const file = try dir.createFile(io, name, .{});
     defer file.close(io);
@@ -174,6 +229,20 @@ fn screenshots(io: std.Io, gpa: std.mem.Allocator, demo: *Demo, dir_path: []cons
     var dir = try std.Io.Dir.cwd().createDirPathOpen(io, dir_path, .{});
     defer dir.close(io);
     try capture(io, gpa, demo, dir, "basics-dark.png");
+    // Open the File menu and its Export submenu, and capture the popups.
+    try siv.testClick(demo.window, 20, 12, .primary);
+    _ = try siv.testSettle(demo.app, 5000);
+    const menu = siv.testGetPopup(demo.app);
+    if (menu != .null) {
+        try siv.testPointerMove(menu, 40, 4 + 20 * 3 + 12 + 10);
+        _ = try siv.testSettle(demo.app, 5000);
+        try captureWindow(io, gpa, demo, menu, dir, "menu-dark.png");
+        const sub = siv.testGetPopup(demo.app);
+        if (sub != menu) try captureWindow(io, gpa, demo, sub, dir, "submenu-dark.png");
+        try siv.testKey(sub, .escape, .{}, "");
+        try siv.testKey(menu, .escape, .{}, "");
+        _ = try siv.testSettle(demo.app, 5000);
+    }
     try bws.setTheme(demo.app, bws.Theme.light);
     try capture(io, gpa, demo, dir, "basics-light.png");
 }

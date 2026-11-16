@@ -14,6 +14,7 @@ const basic = @import("basic.zig");
 const state = @import("state.zig");
 const number_mod = @import("number.zig");
 const text_mod = @import("text.zig");
+const menu_mod = @import("menu.zig");
 
 pub const draw = @import("draw.zig");
 pub const widget = @import("widget.zig");
@@ -56,3 +57,13 @@ pub const searchField = text_mod.searchField;
 pub const TextFieldOptions = text_mod.TextFieldOptions;
 pub const fieldText = text_mod.fieldText;
 pub const setFieldText = text_mod.setFieldText;
+
+pub const MenuItem = menu_mod.Item;
+pub const menuBar = menu_mod.menuBar;
+pub const menuButton = menu_mod.menuButton;
+pub const dropdown = menu_mod.dropdown;
+pub const DropdownOptions = menu_mod.DropdownOptions;
+pub const popover = menu_mod.popover;
+pub const PopoverOptions = menu_mod.PopoverOptions;
+pub const openMenu = menu_mod.openMenu;
+pub const closePopup = menu_mod.closePopup;
