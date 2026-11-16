@@ -117,6 +117,12 @@ fn build(demo: *Demo) !void {
     _ = bws.number(txn, page, .{ .label = "Disabled", .value = 1, .disabled = true });
 
     _ = bws.separator(txn, page, .{});
+    _ = bws.label(txn, page, "Text", .{ .dim = true });
+    _ = bws.textField(txn, page, .{ .label = "Name", .text = "Cube" });
+    _ = bws.searchField(txn, page, .{});
+    _ = bws.textField(txn, page, .{ .label = "Notes", .placeholder = "Notes", .lines = 3 });
+
+    _ = bws.separator(txn, page, .{});
     demo.progress = bws.progress(txn, page, .{ .fraction = 0.35, .text = "35%", .label = "Render" });
 
     _ = bws.separator(txn, page, .{});
@@ -138,7 +144,7 @@ pub fn main(init: std.process.Init) !void {
     try siv.appSetDefaultFont(app, bws.metrics.font_family);
 
     var demo: Demo = .{ .app = app, .window = undefined };
-    demo.window = try siv.windowCreate(app, .{ .title = "bw-siv: Blender widgets for siv", .width = 344, .height = 700 });
+    demo.window = try siv.windowCreate(app, .{ .title = "bw-siv: Blender widgets for siv", .width = 344, .height = 840 });
     try build(&demo);
 
     if (shot_dir) |dir| return screenshots(init.io, init.gpa, &demo, dir);

@@ -13,6 +13,7 @@
 const basic = @import("basic.zig");
 const state = @import("state.zig");
 const number_mod = @import("number.zig");
+const text_mod = @import("text.zig");
 
 pub const draw = @import("draw.zig");
 pub const widget = @import("widget.zig");
@@ -49,3 +50,9 @@ pub const number = number_mod.number;
 pub const slider = number_mod.slider;
 pub const NumberOptions = number_mod.NumberOptions;
 pub const input = @import("input.zig");
+
+pub const textField = text_mod.textField;
+pub const searchField = text_mod.searchField;
+pub const TextFieldOptions = text_mod.TextFieldOptions;
+pub const fieldText = text_mod.fieldText;
+pub const setFieldText = text_mod.setFieldText;

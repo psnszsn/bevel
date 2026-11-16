@@ -241,3 +241,9 @@ pub fn emitChange(node: siv.Node, value: f64, index: u32) void {
     if (node == .null) return;
     _ = siv.nodeEmit(node, .{ .type = .change, .value = value, .index = index, .target = node }) catch {};
 }
+
+/// The text an event carries (typed text, an editor's new text).
+pub fn eventText(e: *const siv.Event) []const u8 {
+    const ptr = e.text orelse return "";
+    return ptr[0..e.text_len];
+}

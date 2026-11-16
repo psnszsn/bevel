@@ -3,4 +3,5 @@
 test {
     _ = @import("basic.zig");
     _ = @import("number.zig");
+    _ = @import("text.zig");
 }
