@@ -192,3 +192,36 @@ test "menu: a checkable item the application flips shows its tick when reopened"
     popup = siv.testGetPopup(t.app);
     try std.testing.expectEqual(.on, (try h.findIn(popup, .menu_item, "Wireframe")).checked);
 }
+
+test "menu: press on a title, drag onto an item and release chooses it" {
+    var t = try h.Harness.init();
+    defer t.deinit();
+    var sel: Selected = .{};
+    try setup(&t, &sel);
+
+    const title = (try t.find(.button, "File")).bounds;
+    try siv.testPointerMove(t.window, title.x + 10, title.y + 10);
+    try siv.testPointerButton(t.window, .primary, true);
+    try t.settle();
+    const popup = siv.testGetPopup(t.app);
+    try std.testing.expect(popup != .null);
+    // The held pointer keeps reporting to the window, in its coordinates:
+    // Save is the first row, just under the title.
+    const save = (try h.findIn(popup, .menu_item, "Save")).bounds;
+    try siv.testPointerMove(t.window, title.x + save.x + 20, title.y + title.height + save.y + save.height / 2);
+    try siv.testPointerButton(t.window, .primary, false);
+    try t.settle();
+    try std.testing.expectEqual(1, sel.count);
+    try std.testing.expectEqual(1, sel.id);
+    try std.testing.expect(siv.testGetPopup(t.app) == .null);
+}
+
+test "menu: a click on a title without dragging leaves the menu open" {
+    var t = try h.Harness.init();
+    defer t.deinit();
+    var sel: Selected = .{};
+    try setup(&t, &sel);
+    try t.click(.button, "File");
+    try std.testing.expect(siv.testGetPopup(t.app) != .null);
+    try std.testing.expectEqual(0, sel.count);
+}

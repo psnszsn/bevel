@@ -145,6 +145,32 @@ const Popup = struct {
         }
     }
 
+    /// The row at a point in the popup's coordinates.
+    fn rowAt(self: *const Popup, p: draw.Point) ?u32 {
+        var n = siv.nodeGetRelated(self.column, .first_child);
+        var i: u32 = 0;
+        while (n != .null) : ({
+            n = siv.nodeGetRelated(n, .next);
+            i += 1;
+        }) {
+            const r = siv.nodeGetRect(n) catch continue;
+            if (p.x >= r.x and p.x < r.x + r.width and p.y >= r.y and p.y < r.y + r.height) return i;
+        }
+        return null;
+    }
+
+    /// Highlights the row under a pointer the popup does not get events
+    /// from: one still held down on the button that opened it.
+    fn hoverAt(self: *Popup, p: draw.Point) ?u32 {
+        const row = self.rowAt(p);
+        const index = if (row) |r| (if (self.selectable(r)) r else null) else null;
+        self.setActive(index);
+        if (index) |i| {
+            if (self.source.at(i).submenu.len > 0) self.openChild(i, false) else self.closeChild();
+        }
+        return index;
+    }
+
     fn closeChild(self: *Popup) void {
         const child = self.child orelse return;
         self.child = null;
@@ -424,6 +450,9 @@ const Opener = struct {
     selected: u32 = 0,
     icon: icons.Icon = .none,
     popup: ?*Popup = null,
+    /// Where the press that opened the popup began, while it is held.
+    press: ?draw.Point = null,
+    dragged: bool = false,
     build_ctx: ?*anyopaque = null,
     build_fn: ?BuildFn = null,
 
@@ -494,7 +523,34 @@ const Opener = struct {
         if (self.core.track(e)) self.core.redraw(e.window);
         switch (e.phase) {
             .down => if (e.button == .primary) {
-                if (self.popup != null) self.close() else self.openPopup(e.window);
+                if (self.popup != null) {
+                    self.close();
+                } else {
+                    self.openPopup(e.window);
+                    self.press = .{ .x = e.x, .y = e.y };
+                    self.dragged = false;
+                }
+                return .handled;
+            },
+            // Press, drag onto an item and release chooses it.  While the
+            // button is held the compositor sends the motion here, not to
+            // the popup, so the item is found from where the popup opens:
+            // under this button, at its start edge.
+            .move => if (self.press) |press| {
+                if (self.kind == .popover) return .pass;
+                if (@abs(e.x - press.x) + @abs(e.y - press.y) > 4) self.dragged = true;
+                if (self.dragged) if (self.popup) |p| {
+                    _ = p.hoverAt(.{ .x = e.x, .y = e.y - self.core.height });
+                };
+                return .handled;
+            },
+            .up, .cancel => if (self.press != null) {
+                self.press = null;
+                if (e.phase == .up and self.dragged and self.kind != .popover) if (self.popup) |p| {
+                    if (p.hoverAt(.{ .x = e.x, .y = e.y - self.core.height })) |row| {
+                        if (p.source.at(row).submenu.len == 0) p.choose(row);
+                    }
+                };
                 return .handled;
             },
             .enter => if (self.kind == .pulldown and self.popup == null) {
