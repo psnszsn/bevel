@@ -70,6 +70,10 @@ pub const PopoverOptions = menu_mod.PopoverOptions;
 pub const openMenu = menu_mod.openMenu;
 pub const closePopup = menu_mod.closePopup;
 
+/// A tooltip shown after the pointer rests on `node`.  siv draws it, in the
+/// theme's tooltip colours.
+pub const tooltip = @import("siv").setTooltip;
+
 pub const panel = panel_mod.panel;
 pub const Panel = panel_mod.Panel;
 pub const PanelOptions = panel_mod.PanelOptions;

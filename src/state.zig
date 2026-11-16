@@ -57,6 +57,9 @@ pub fn setTheme(app: siv.App, new_theme: Theme) !void {
         .{ .focus_ring, t.cursor },
         .{ .track, t.scroll.inner },
         .{ .knob, t.scroll.item },
+        // Tooltips are siv's own, drawn in its inverse colours.
+        .{ .inverse_bg, t.tooltip.inner },
+        .{ .inverse_fg, t.tooltip.text },
     };
     for (map) |m| try siv.appSetThemeColor(app, .all, m[0], m[1].toSiv());
 }
