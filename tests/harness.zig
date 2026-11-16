@@ -80,12 +80,14 @@ pub const Recorder = struct {
     count: u32 = 0,
     value: f64 = 0,
     index: u32 = 0,
+    clicks: u32 = 0,
 
     pub fn handler(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
         const self: *Recorder = @ptrCast(@alignCast(user_data));
         self.count += 1;
         self.value = e.value;
         self.index = e.index;
+        self.clicks = e.clicks;
         return .handled;
     }
 };

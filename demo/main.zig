@@ -90,6 +90,42 @@ fn buildPopover(_: ?*anyopaque, txn: siv.Txn, content: siv.Node) void {
     _ = bws.slider(txn, content, .{ .label = "Strength", .value = 0.8 });
 }
 
+fn buildSidebar(txn: siv.Txn, parent: siv.Node) !void {
+    const side = siv.flex(txn, parent, .{ .axis = .column, .gap = 4, .align_items = .stretch });
+    siv.setLayout(txn, side, .{
+        .width = .{ .unit = .px, .value = 300 },
+        .padding = .{ .end = 12, .top = 8, .bottom = 12 },
+    });
+
+    const transform = bws.panel(txn, side, "Transform", .{ .icon = .orientation_global });
+    const loc = bws.column(txn, transform.body, .{ .joined = true });
+    inline for (.{ "Location X", "Y", "Z" }) |axis| _ = bws.number(txn, loc, .{ .label = axis, .suffix = " m" });
+    const delta = bws.panel(txn, transform.body, "Delta Transform", .{ .sub = true });
+    _ = bws.number(txn, delta.body, .{ .label = "Scale", .value = 1 });
+
+    const closed = bws.panel(txn, side, "Relations", .{ .icon = .linked, .open = false });
+    _ = bws.label(txn, closed.body, "Hidden while closed", .{});
+
+    const mats = bws.panel(txn, side, "Materials", .{ .icon = .material });
+    const list = bws.listBox(txn, mats.body, .{ .rows = 4, .label = "Material Slots", .selected = 1 });
+    inline for (.{ "Steel", "Glass", "Rubber", "Paint", "Emission", "Plastic" }, 0..) |name, i| {
+        _ = bws.listItem(txn, list.content, name, .{ .id = i, .icon = .material });
+    }
+    const frame = bws.box(txn, mats.body);
+    _ = bws.label(txn, frame, "Surface", .{ .dim = true });
+    _ = bws.slider(txn, frame, .{ .label = "Metallic", .value = 1 });
+
+    const outliner = bws.panel(txn, side, "Outliner", .{ .icon = .outliner });
+    const tree = bws.listBox(txn, outliner.body, .{ .rows = 7, .label = "Scene" });
+    const coll = bws.treeItem(txn, tree.content, "Collection", .{ .id = 100, .icon = .outliner_collection });
+    const cube = bws.treeItem(txn, coll.children, "Cube", .{ .id = 101, .icon = .outliner_ob_mesh });
+    _ = bws.listItem(txn, cube.children, "Modifiers", .{ .id = 102, .icon = .modifier });
+    _ = bws.listItem(txn, cube.children, "Material", .{ .id = 103, .icon = .material });
+    _ = bws.listItem(txn, coll.children, "Camera", .{ .id = 104, .icon = .outliner_ob_camera });
+    const lights = bws.treeItem(txn, tree.content, "Lights", .{ .id = 105, .icon = .outliner_collection, .expanded = false });
+    _ = bws.listItem(txn, lights.children, "Sun", .{ .id = 106, .icon = .outliner_ob_light });
+}
+
 fn build(demo: *Demo) !void {
     const txn = try siv.txnBegin(demo.window);
     errdefer siv.txnAbort(txn);
@@ -102,11 +138,14 @@ fn build(demo: *Demo) !void {
     siv.on(txn, bws.menuButton(txn, bar, "File", &file_menu), .select, onCommand, null, demo);
     siv.on(txn, bws.menuButton(txn, bar, "View", &view_menu), .select, onCommand, null, demo);
 
-    const page = bws.column(txn, outer, .{ .gap = 4 });
+    _ = bws.tabRow(txn, outer, &.{ "Layout", "Modeling", "Shading" }, .{ .label = "Workspace" });
+    const columns = siv.flex(txn, outer, .{ .axis = .row, .align_items = .start });
+    const page = bws.column(txn, columns, .{ .gap = 4 });
     siv.setLayout(txn, page, .{
         .width = .{ .unit = .px, .value = 320 },
         .padding = .{ .start = 12, .end = 12, .top = 8, .bottom = 12 },
     });
+    try buildSidebar(txn, columns);
 
     _ = bws.label(txn, page, "Theme", .{ .dim = true });
     const th = bws.enumRow(txn, page, &.{ "Dark", "Light" }, .{ .label = "Theme", .selected = @intFromBool(demo.light) });
@@ -195,7 +234,7 @@ pub fn main(init: std.process.Init) !void {
     try siv.appSetDefaultFont(app, bws.metrics.font_family);
 
     var demo: Demo = .{ .app = app, .window = undefined };
-    demo.window = try siv.windowCreate(app, .{ .title = "bw-siv: Blender widgets for siv", .width = 344, .height = 920 });
+    demo.window = try siv.windowCreate(app, .{ .title = "bw-siv: Blender widgets for siv", .width = 644, .height = 950 });
     try build(&demo);
 
     if (shot_dir) |dir| return screenshots(init.io, init.gpa, &demo, dir);

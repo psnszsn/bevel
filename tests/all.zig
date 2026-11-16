@@ -5,4 +5,5 @@ test {
     _ = @import("number.zig");
     _ = @import("text.zig");
     _ = @import("menu.zig");
+    _ = @import("panel.zig");
 }

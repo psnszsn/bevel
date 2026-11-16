@@ -15,6 +15,7 @@ const state = @import("state.zig");
 const number_mod = @import("number.zig");
 const text_mod = @import("text.zig");
 const menu_mod = @import("menu.zig");
+const panel_mod = @import("panel.zig");
 
 pub const draw = @import("draw.zig");
 pub const widget = @import("widget.zig");
@@ -67,3 +68,14 @@ pub const popover = menu_mod.popover;
 pub const PopoverOptions = menu_mod.PopoverOptions;
 pub const openMenu = menu_mod.openMenu;
 pub const closePopup = menu_mod.closePopup;
+
+pub const panel = panel_mod.panel;
+pub const Panel = panel_mod.Panel;
+pub const PanelOptions = panel_mod.PanelOptions;
+pub const box = panel_mod.box;
+pub const tabRow = panel_mod.tabRow;
+pub const listBox = panel_mod.listBox;
+pub const List = panel_mod.List;
+pub const listItem = panel_mod.listItem;
+pub const treeItem = panel_mod.treeItem;
+pub const TreeItem = panel_mod.TreeItem;
