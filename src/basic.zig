@@ -44,9 +44,10 @@ fn flexLayout(txn: siv.Txn, parent: siv.Node, axis: siv.Axis, opts: LayoutOption
     const l = widget.create(widget.Layout, txn, node, "") orelse return .null;
     l.axis = axis;
     l.joined = opts.joined;
-    if (widget.get(widget.Layout, parent)) |pl| {
-        if (pl.axis == .row) siv.setDefaultLayout(txn, node, .{ .grow = 1, .basis = .{ .unit = .px, .value = 0 } });
-    }
+    const in_row = if (widget.get(widget.Layout, parent)) |pl| pl.axis == .row else false;
+    if (in_row) {
+        siv.setDefaultLayout(txn, node, .{ .grow = 1, .basis = .{ .unit = .px, .value = 0 } });
+    } else widget.rigid(txn, node);
     return node;
 }
 
@@ -526,7 +527,7 @@ pub fn separator(txn: siv.Txn, parent: siv.Node, opts: SeparatorOptions) siv.Nod
     self.opts = opts;
     siv.setCanvas(txn, node, .{ .user_data = self, .draw = Separator.drawFn });
     switch (opts.axis) {
-        .row => siv.setDefaultLayout(txn, node, .{ .height = .{ .unit = .px, .value = gap }, .min_width = 1 }),
+        .row => siv.setDefaultLayout(txn, node, .{ .height = .{ .unit = .px, .value = gap }, .min_width = 1, .flags = .{ .no_shrink = true } }),
         else => siv.setDefaultLayout(txn, node, .{ .width = .{ .unit = .px, .value = gap }, .min_height = 1, .align_y = .stretch }),
     }
     siv.setSemantics(txn, node, .{ .role = .separator });

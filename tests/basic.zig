@@ -109,3 +109,18 @@ test "progress: the value can be set and read" {
     try std.testing.expectEqual(0.5, try siv.widgetGetValue(bar));
     try std.testing.expectEqual(0.5, (try t.find(.progress_bar, "Render")).value_now);
 }
+
+test "a window too short for its widgets does not squeeze them" {
+    var t = try h.Harness.init();
+    defer t.deinit();
+    const txn = try siv.txnBegin(t.window);
+    const p = bws.panel(txn, t.page, "Panel", .{});
+    for (0..30) |_| _ = bws.button(txn, p.body, "Row", .{});
+    _ = bws.button(txn, t.page, "Last", .{});
+    try siv.txnCommit(txn);
+    try t.settle();
+    // Thirty rows need more than the window's 400 pixels.
+    const first = (try t.find(.button, "Row")).bounds;
+    try std.testing.expectApproxEqAbs(bws.metrics.unit + 1, first.height, 0.01);
+    try std.testing.expectApproxEqAbs(bws.metrics.unit + 1, (try t.find(.button, "Last")).bounds.height, 0.01);
+}

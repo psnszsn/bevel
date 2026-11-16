@@ -227,8 +227,10 @@ fn build(demo: *Demo) !void {
 
     const tabs = bws.tabRow(txn, outer, &.{ "Widgets", "Nodes" }, .{ .label = "Workspace" });
     siv.on(txn, tabs, .change, onTab, null, demo);
-    const columns = siv.flex(txn, outer, .{ .axis = .row, .align_items = .start });
-    demo.pages[0] = columns;
+    // The widgets page scrolls when the window is shorter than it.
+    demo.pages[0] = siv.scroll(txn, outer, .vertical);
+    siv.setLayout(txn, demo.pages[0], .{ .grow = 1 });
+    const columns = siv.flex(txn, demo.pages[0], .{ .axis = .row, .align_items = .start });
     demo.pages[1] = siv.flex(txn, outer, .{ .axis = .column, .align_items = .stretch });
     siv.setLayout(txn, demo.pages[1], .{ .grow = 1 });
     siv.setHidden(txn, demo.pages[1], true);
@@ -329,7 +331,7 @@ pub fn main(init: std.process.Init) !void {
     try siv.appSetDefaultFont(app, bws.metrics.font_family);
 
     var demo: Demo = .{ .app = app, .window = undefined };
-    demo.window = try siv.windowCreate(app, .{ .title = "bw-siv: Blender widgets for siv", .width = 644, .height = 1180 });
+    demo.window = try siv.windowCreate(app, .{ .title = "bw-siv: Blender widgets for siv", .width = 660, .height = 760 });
     try build(&demo);
 
     if (shot_dir) |dir| return screenshots(init.io, init.gpa, &demo, dir);
@@ -362,7 +364,12 @@ fn captureWindow(io: std.Io, gpa: std.mem.Allocator, demo: *Demo, window: siv.Wi
 fn screenshots(io: std.Io, gpa: std.mem.Allocator, demo: *Demo, dir_path: []const u8) !void {
     var dir = try std.Io.Dir.cwd().createDirPathOpen(io, dir_path, .{});
     defer dir.close(io);
+    try siv.testResize(demo.window, 644, 1180);
     try capture(io, gpa, demo, dir, "basics-dark.png");
+    // A short window scrolls the page instead of squeezing the widgets.
+    try siv.testResize(demo.window, 644, 420);
+    try capture(io, gpa, demo, dir, "short-dark.png");
+    try siv.testResize(demo.window, 644, 1180);
     // Open the File menu and its Export submenu, and capture the popups.
     try siv.testClick(demo.window, 20, 12, .primary);
     _ = try siv.testSettle(demo.app, 5000);

@@ -213,17 +213,27 @@ pub fn leaf(
     siv.setCanvas(txn, node, .{ .user_data = self, .draw = drawFn, .measure = measure });
     // In a row every widget takes an equal share of the width.
     if (get(Layout, parent)) |l| {
-        if (l.axis == .row) siv.setDefaultLayout(txn, root, .{ .grow = 1, .basis = .{ .unit = .px, .value = 0 }, .min_width = min_w });
+        if (l.axis == .row) {
+            siv.setDefaultLayout(txn, root, .{ .grow = 1, .basis = .{ .unit = .px, .value = 0 }, .min_width = min_w });
+        } else rigid(txn, root);
         // The widget before this one is no longer the last of its group.
         const prev = siv.nodeGetRelated(root, .previous);
         if (l.joined and prev != .null) siv.invalidateSize(txn, canvasOf(prev));
     }
+    if (get(Layout, parent) == null) rigid(txn, root);
     if (opts.interactive) {
         siv.onDefault(txn, node, .pointer, onPointer, null, &self.core);
         // A node needs an activate handler to be pressed.
         siv.onDefault(txn, node, .activate, noop, null, null);
     }
     return self;
+}
+
+/// Keeps a node at its own size when its parent runs out of room: a widget
+/// squeezed below its height would be drawn cut off.  The parent scrolls or
+/// clips instead.
+pub fn rigid(txn: siv.Txn, node: siv.Node) void {
+    siv.setDefaultLayout(txn, node, .{ .flags = .{ .no_shrink = true } });
 }
 
 /// Sets role, name and state for assistive technology and focus.

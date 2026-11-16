@@ -369,6 +369,7 @@ const Part = struct {
         self.width = width;
         self.core.height = height;
         siv.setCanvas(txn, node, .{ .user_data = self, .draw = drawFn, .measure = measure });
+        widget.rigid(txn, node);
         widget.semantics(txn, &self.core, .slider, .{ .flags = .{ .focusable = false } });
         siv.setCursor(txn, node, .crosshair);
         siv.onDefault(txn, node, .pointer, onPointer, null, self);
@@ -383,7 +384,7 @@ fn buildPicker(txn: siv.Txn, parent: siv.Node, opts: PickerOptions) ?*Picker {
     const self = widget.create(Picker, txn, root, "Color") orelse return null;
     const l = widget.create(widget.Layout, txn, root, "") orelse return null;
     l.axis = .column;
-    siv.setDefaultLayout(txn, root, .{ .width = .{ .unit = .px, .value = 10 * theme.unit } });
+    siv.setDefaultLayout(txn, root, .{ .width = .{ .unit = .px, .value = 10 * theme.unit }, .flags = .{ .no_shrink = true } });
     self.color = opts.color;
     self.hsv = .fromRgb(self.rgb());
     for (&self.slots, 0..) |*slot, i| slot.* = .{ .picker = self, .field = @enumFromInt(i) };
@@ -392,6 +393,7 @@ fn buildPicker(txn: siv.Txn, parent: siv.Node, opts: PickerOptions) ?*Picker {
     switch (opts.kind) {
         .circle => {
             const top = siv.flex(txn, root, .{ .axis = .row, .justify = .space_between, .align_items = .start });
+            widget.rigid(txn, top);
             siv.setLayout(txn, top, .{ .padding = .{ .start = 0.5 * theme.unit, .bottom = 6 } });
             self.parts[0] = Part.build(txn, top, self, .circle, area, area, "Hue and Saturation");
             self.parts[1] = Part.build(txn, top, self, .value_strip, theme.unit, area, "Value");

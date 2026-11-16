@@ -127,6 +127,7 @@ const PanelState = struct {
 pub fn panel(txn: siv.Txn, parent: siv.Node, title: []const u8, opts: PanelOptions) Panel {
     const root = siv.flex(txn, parent, .{ .axis = .column, .align_items = .stretch });
     if (root == .null) return .{};
+    widget.rigid(txn, root);
     const self = widget.leaf(PanelState, txn, root, title, 4 * theme.unit, PanelState.drawHeader, .{}) orelse return .{};
     self.opts = opts;
     self.open = opts.open;
@@ -135,6 +136,7 @@ pub fn panel(txn: siv.Txn, parent: siv.Node, title: []const u8, opts: PanelOptio
     self.core.emboss = false;
 
     self.body_stack = siv.stack(txn, root, .{ .align_x = .stretch, .align_y = .stretch });
+    widget.rigid(txn, self.body_stack);
     self.back = siv.canvas(txn, self.body_stack, .{ .user_data = self, .draw = PanelState.drawBack });
     siv.setSemantics(txn, self.back, .{ .role = .none });
     const body = siv.flex(txn, self.body_stack, .{ .axis = .column, .gap = 1, .align_items = .stretch });
@@ -166,6 +168,7 @@ const BoxState = struct {
 /// A framed group (Blender's `layout.box()`).  Returns the column inside.
 pub fn box(txn: siv.Txn, parent: siv.Node) siv.Node {
     const outer = siv.stack(txn, parent, .{ .align_x = .stretch, .align_y = .stretch });
+    widget.rigid(txn, outer);
     const back = siv.canvas(txn, outer, .{ .draw = BoxState.drawBack });
     siv.setSemantics(txn, back, .{ .role = .none });
     const body = siv.flex(txn, outer, .{ .axis = .column, .gap = 1, .align_items = .stretch });
@@ -289,6 +292,7 @@ pub fn tabRow(txn: siv.Txn, parent: siv.Node, labels: []const []const u8, opts: 
         return .null;
     }
     const outer = siv.stack(txn, parent, .{ .align_x = .stretch, .align_y = .stretch });
+    widget.rigid(txn, outer);
     const back = siv.canvas(txn, outer, .{ .draw = Tabs.drawBack });
     siv.setSemantics(txn, back, .{ .role = .none });
     const row = siv.flex(txn, outer, .{ .axis = .row, .gap = 1, .align_items = .end });
@@ -438,6 +442,7 @@ fn prevInTree(n: siv.Node, top: siv.Node) siv.Node {
 pub fn listBox(txn: siv.Txn, parent: siv.Node, opts: ListOptions) List {
     const outer = siv.stack(txn, parent, .{ .align_x = .stretch, .align_y = .stretch });
     if (outer == .null) return .{};
+    widget.rigid(txn, outer);
     const back = siv.canvas(txn, outer, .{ .draw = ListState.drawBack });
     siv.setSemantics(txn, back, .{ .role = .none });
     const scroller = siv.scroll(txn, outer, .vertical);
@@ -597,6 +602,7 @@ pub fn treeItem(txn: siv.Txn, parent: siv.Node, label: []const u8, opts: ItemOpt
     const depth = depthUnder(parent);
     const self = ListItem.build(txn, parent, label, opts, depth, true) orelse return .{};
     const children = siv.flex(txn, parent, .{ .axis = .column, .align_items = .stretch });
+    widget.rigid(txn, children);
     const c = widget.create(ChildColumn, txn, children, "") orelse return .{};
     c.depth = depth + 1;
     self.children = children;

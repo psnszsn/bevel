@@ -623,6 +623,7 @@ const Opener = struct {
 /// A row for `menuButton` titles, as in an editor's header.
 pub fn menuBar(txn: siv.Txn, parent: siv.Node) siv.Node {
     const node = siv.flex(txn, parent, .{ .axis = .row, .align_items = .center });
+    widget.rigid(txn, node);
     siv.setSemantics(txn, node, .{ .role = .menu_bar });
     return node;
 }
