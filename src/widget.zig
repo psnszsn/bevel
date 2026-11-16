@@ -15,6 +15,9 @@ pub const Rect = draw.Rect;
 /// node data, so handlers that only track the pointer can take it alone.
 pub const Core = struct {
     node: siv.Node = .null,
+    /// The node the widget's parent sees: the canvas itself, or the stack
+    /// that holds it when the widget also hosts an editor.
+    root: siv.Node = .null,
     /// Least width, in logical pixels.
     min_w: f32 = 0,
     /// Height of the widget itself, without the emboss line.
@@ -76,6 +79,7 @@ pub fn create(comptime T: type, txn: siv.Txn, node: siv.Node, label: []const u8)
     const tail: [*]u8 = @as([*]u8, @ptrCast(ptr)) + @sizeOf(T);
     @memcpy(tail[0..label.len], label);
     ptr.core.node = node;
+    ptr.core.root = node;
     ptr.core.label = tail[0..label.len];
     return ptr;
 }
@@ -105,7 +109,8 @@ pub const Placement = struct {
     joined_down: bool = false,
 };
 
-pub fn placement(node: siv.Node) Placement {
+pub fn placement(core: *const Core) Placement {
+    const node = core.root;
     const parent = siv.nodeGetRelated(node, .parent);
     const l = get(Layout, parent) orelse return .{};
     if (!l.joined) return .{};
@@ -139,9 +144,9 @@ pub fn baseRect(core: *const Core, p: Placement, w: f32, h: f32) Rect {
 
 /// The canvas `measure` callback for every leaf widget: at least `min_w`
 /// wide, filling the width it is offered.
-pub fn measure(user_data: ?*anyopaque, node: siv.Node, c: *const siv.Constraints) callconv(.c) siv.Size {
+pub fn measure(user_data: ?*anyopaque, _: siv.Node, c: *const siv.Constraints) callconv(.c) siv.Size {
     const core = cast(Core, user_data);
-    const p = placement(node);
+    const p = placement(core);
     const emboss: f32 = if (core.emboss and !p.joined_down) 1 else 0;
     const width = if (std.math.isInf(c.max_width)) core.min_w else @max(core.min_w, c.max_width);
     return .{ .width = @max(width, c.min_width), .height = core.height + emboss };
@@ -162,7 +167,21 @@ pub const LeafOptions = struct {
     role: siv.Role = .button,
     focusable: bool = true,
     interactive: bool = true,
+    /// Put the canvas in a stack, so an editor can be laid over it.
+    stacked: bool = false,
 };
+
+/// Marks the stack of a stacked widget, so siblings can find its canvas.
+const StackRoot = struct {
+    core: Core = .{},
+    canvas: siv.Node = .null,
+};
+
+/// The canvas of the widget whose root is `root`.
+fn canvasOf(root: siv.Node) siv.Node {
+    if (get(StackRoot, root)) |sr| return sr.canvas;
+    return root;
+}
 
 /// Makes the canvas for a `T` widget under `parent` and returns its state,
 /// or null once the transaction has failed.
@@ -175,17 +194,29 @@ pub fn leaf(
     drawFn: siv.DrawFn,
     opts: LeafOptions,
 ) ?*T {
-    const node = siv.canvas(txn, parent, .{});
+    var root: siv.Node = .null;
+    if (opts.stacked) {
+        root = siv.stack(txn, parent, .{ .align_x = .stretch, .align_y = .start });
+        if (root == .null) return null;
+    }
+    const node = siv.canvas(txn, if (opts.stacked) root else parent, .{});
     if (node == .null) return null;
     const self = create(T, txn, node, label) orelse return null;
     self.core.min_w = min_w;
+    if (opts.stacked) {
+        self.core.root = root;
+        const sr = create(StackRoot, txn, root, "") orelse return null;
+        sr.canvas = node;
+    } else {
+        root = node;
+    }
     siv.setCanvas(txn, node, .{ .user_data = self, .draw = drawFn, .measure = measure });
     // In a row every widget takes an equal share of the width.
     if (get(Layout, parent)) |l| {
-        if (l.axis == .row) siv.setDefaultLayout(txn, node, .{ .grow = 1, .basis = .{ .unit = .px, .value = 0 }, .min_width = min_w });
+        if (l.axis == .row) siv.setDefaultLayout(txn, root, .{ .grow = 1, .basis = .{ .unit = .px, .value = 0 }, .min_width = min_w });
         // The widget before this one is no longer the last of its group.
-        const prev = siv.nodeGetRelated(node, .previous);
-        if (l.joined and prev != .null) siv.invalidateSize(txn, prev);
+        const prev = siv.nodeGetRelated(root, .previous);
+        if (l.joined and prev != .null) siv.invalidateSize(txn, canvasOf(prev));
     }
     if (opts.interactive) {
         siv.onDefault(txn, node, .pointer, onPointer, null, &self.core);
@@ -207,5 +238,6 @@ pub fn semantics(txn: siv.Txn, core: *const Core, role: siv.Role, extra: siv.Sem
 
 /// Reports a value change to the application's `change` handler.
 pub fn emitChange(node: siv.Node, value: f64, index: u32) void {
+    if (node == .null) return;
     _ = siv.nodeEmit(node, .{ .type = .change, .value = value, .index = index, .target = node }) catch {};
 }

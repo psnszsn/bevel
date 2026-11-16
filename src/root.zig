@@ -12,6 +12,7 @@
 
 const basic = @import("basic.zig");
 const state = @import("state.zig");
+const number_mod = @import("number.zig");
 
 pub const draw = @import("draw.zig");
 pub const widget = @import("widget.zig");
@@ -43,3 +44,8 @@ pub const enumNames = basic.enumNames;
 pub const displayName = basic.displayName;
 pub const separator = basic.separator;
 pub const progress = basic.progress;
+
+pub const number = number_mod.number;
+pub const slider = number_mod.slider;
+pub const NumberOptions = number_mod.NumberOptions;
+pub const input = @import("input.zig");

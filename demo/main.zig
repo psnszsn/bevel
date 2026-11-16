@@ -103,6 +103,20 @@ fn build(demo: *Demo) !void {
     siv.on(txn, shading, .change, onChange, null, demo);
 
     _ = bws.separator(txn, page, .{});
+    _ = bws.label(txn, page, "Numbers", .{ .dim = true });
+    const loc = bws.column(txn, page, .{ .joined = true });
+    inline for (.{ "X", "Y", "Z" }, .{ 0.0, 1.5, -2.25 }) |axis, v| {
+        const n = bws.number(txn, loc, .{ .label = axis, .value = v, .suffix = " m", .default = 0 });
+        siv.on(txn, n, .change, onChange, null, demo);
+    }
+    const samples = bws.number(txn, page, .{ .label = "Samples", .value = 64, .integer = true, .min = 1, .max = 4096 });
+    siv.on(txn, samples, .change, onChange, null, demo);
+    const rough = bws.slider(txn, page, .{ .label = "Roughness", .value = 0.5 });
+    siv.on(txn, rough, .change, onChange, null, demo);
+    _ = bws.slider(txn, page, .{ .label = "Subdivisions", .value = 2, .integer = true, .min = 0, .max = 6 });
+    _ = bws.number(txn, page, .{ .label = "Disabled", .value = 1, .disabled = true });
+
+    _ = bws.separator(txn, page, .{});
     demo.progress = bws.progress(txn, page, .{ .fraction = 0.35, .text = "35%", .label = "Render" });
 
     _ = bws.separator(txn, page, .{});
@@ -124,7 +138,7 @@ pub fn main(init: std.process.Init) !void {
     try siv.appSetDefaultFont(app, bws.metrics.font_family);
 
     var demo: Demo = .{ .app = app, .window = undefined };
-    demo.window = try siv.windowCreate(app, .{ .title = "bw-siv: Blender widgets for siv", .width = 344, .height = 520 });
+    demo.window = try siv.windowCreate(app, .{ .title = "bw-siv: Blender widgets for siv", .width = 344, .height = 700 });
     try build(&demo);
 
     if (shot_dir) |dir| return screenshots(init.io, init.gpa, &demo, dir);

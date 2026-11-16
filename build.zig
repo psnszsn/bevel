@@ -50,7 +50,19 @@ pub fn build(b: *std.Build) void {
             },
         }),
     });
-    b.step("test", "Run the headless widget tests").dependOn(&b.addRunArtifact(tests).step);
+    // The drag and format rules have no siv state and test on their own.
+    const unit_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/input.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "siv", .module = siv_mod }},
+        }),
+    });
+    const test_step = b.step("test", "Run the unit tests and the headless widget tests");
+    test_step.dependOn(&b.addRunArtifact(unit_tests).step);
+    test_step.dependOn(&b.addRunArtifact(tests).step);
 
     const run = b.addRunArtifact(exe);
     run.step.dependOn(b.getInstallStep());

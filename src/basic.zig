@@ -122,8 +122,8 @@ pub fn labelWidth(text: []const u8, icon: icons.Icon) f32 {
 
 /// Draws the base of a button-like widget and returns the rect for its
 /// content.
-fn drawBut(ctx: Ctx, core: *const Core, node: siv.Node, w: f32, h: f32, colors: theme.WidgetColors, flags: draw.Flags) Rect {
-    const p = widget.placement(node);
+pub fn drawBut(ctx: Ctx, core: *const Core, w: f32, h: f32, colors: theme.WidgetColors, flags: draw.Flags) Rect {
+    const p = widget.placement(core);
     const r = widget.baseRect(core, p, w, h);
     var b: draw.Base = .init(r, colors.radius(), p.corners);
     b.emboss = core.emboss and !p.joined_down;
@@ -137,7 +137,7 @@ fn drawBut(ctx: Ctx, core: *const Core, node: siv.Node, w: f32, h: f32, colors: 
 }
 
 /// Icon then text, centred or aligned in `r`.
-fn drawContent(ctx: Ctx, r: Rect, text: []const u8, icon: icons.Icon, color: draw.Color, alignment: draw.Align) void {
+pub fn drawContent(ctx: Ctx, r: Rect, text: []const u8, icon: icons.Icon, color: draw.Color, alignment: draw.Align) void {
     if (icon == .none) {
         ctx.text(r.insetX(theme.pad), text, color, alignment);
         return;
@@ -163,7 +163,7 @@ const Button = struct {
     core: Core = .{},
     opts: ButtonOptions = .{},
 
-    fn drawFn(user_data: ?*anyopaque, node: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
+    fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
         const self = widget.cast(Button, user_data);
         const ctx: Ctx = .{ .d = d };
         var flags = self.core.flags();
@@ -171,7 +171,7 @@ const Button = struct {
         flags.active_default = self.opts.active_default;
         flags.no_emboss = !self.opts.emboss;
         const colors = draw.widgetState(state.theme.tool, flags);
-        const r = drawBut(ctx, &self.core, node, w, h, colors, flags);
+        const r = drawBut(ctx, &self.core, w, h, colors, flags);
         drawContent(ctx, r, self.core.label, self.opts.icon, colors.text, self.opts.alignment);
     }
 
@@ -221,7 +221,7 @@ const Toggle = struct {
         siv.invalidate(txn, self.core.node);
     }
 
-    fn drawFn(user_data: ?*anyopaque, node: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
+    fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
         const self = widget.cast(Toggle, user_data);
         const ctx: Ctx = .{ .d = d };
         const t = &state.theme;
@@ -229,7 +229,7 @@ const Toggle = struct {
         if (!self.checkbox) {
             flags.select = self.value;
             const colors = draw.widgetState(t.toggle, flags);
-            const r = drawBut(ctx, &self.core, node, w, h, colors, flags);
+            const r = drawBut(ctx, &self.core, w, h, colors, flags);
             drawContent(ctx, r, self.core.label, self.opts.icon, colors.text, self.opts.alignment);
             return;
         }
@@ -412,7 +412,7 @@ const RadioItem = struct {
         var flags = self.core.flags();
         flags.select = g.selected == self.index;
         const colors = draw.widgetState(state.theme.radio, flags);
-        const r = drawBut(ctx, &self.core, node, w, h, colors, flags);
+        const r = drawBut(ctx, &self.core, w, h, colors, flags);
         ctx.text(r.insetX(theme.pad), self.core.label, colors.text, .center);
     }
 
@@ -555,11 +555,11 @@ const Progress = struct {
         siv.invalidate(txn, self.core.node);
     }
 
-    fn drawFn(user_data: ?*anyopaque, node: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
+    fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
         const self = widget.cast(Progress, user_data);
         const ctx: Ctx = .{ .d = d };
         const colors = state.theme.progress;
-        const p = widget.placement(node);
+        const p = widget.placement(&self.core);
         const r = widget.baseRect(&self.core, p, w, h);
         const rad = colors.radius();
         var back: draw.Base = .init(r, rad, p.corners);
