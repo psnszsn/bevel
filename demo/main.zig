@@ -1,0 +1,159 @@
+//! bw-siv demo.
+//!
+//!   bw-siv-demo                      run the app
+//!   bw-siv-demo --screenshot <dir>   write PNGs of the demo and exit
+//!
+//! SPDX-License-Identifier: GPL-3.0-or-later
+
+const std = @import("std");
+const siv = @import("siv");
+const bws = @import("bws");
+const build_options = @import("build_options");
+const png = @import("png.zig");
+
+const Demo = struct {
+    app: siv.App,
+    window: siv.Window,
+    status: siv.Node = .null,
+    progress: siv.Node = .null,
+    light: bool = false,
+};
+
+const Shading = enum { wireframe, solid, material, rendered };
+
+fn setStatus(demo: *Demo, window: siv.Window, comptime fmt: []const u8, args: anytype) void {
+    var buf: [128]u8 = undefined;
+    const text = std.fmt.bufPrint(&buf, fmt, args) catch return;
+    const txn = siv.txnBegin(window) catch return;
+    siv.setText(txn, demo.status, text);
+    siv.txnCommit(txn) catch {};
+}
+
+fn onButton(user_data: ?*anyopaque, node: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+    const demo: *Demo = @ptrCast(@alignCast(user_data));
+    var buf: [64]u8 = undefined;
+    const name = siv.nodeGetLabel(node, &buf) catch 0;
+    setStatus(demo, e.window, "Pressed {s}", .{buf[0..@min(name, buf.len)]});
+    return .handled;
+}
+
+fn onChange(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+    const demo: *Demo = @ptrCast(@alignCast(user_data));
+    setStatus(demo, e.window, "Value {d}", .{e.value});
+    return .handled;
+}
+
+fn onTheme(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+    const demo: *Demo = @ptrCast(@alignCast(user_data));
+    demo.light = e.index == 1;
+    bws.setTheme(demo.app, if (demo.light) bws.Theme.light else bws.Theme.dark) catch {};
+    return .handled;
+}
+
+fn build(demo: *Demo) !void {
+    const txn = try siv.txnBegin(demo.window);
+    errdefer siv.txnAbort(txn);
+    const root = siv.windowGetRoot(demo.window);
+    siv.setVisual(txn, root, .{ .background_token = .window_bg });
+
+    const page = bws.column(txn, root, .{ .gap = 4 });
+    siv.setLayout(txn, page, .{
+        .width = .{ .unit = .px, .value = 320 },
+        .padding = .{ .start = 12, .end = 12, .top = 12, .bottom = 12 },
+        .align_x = .start,
+        .align_y = .start,
+    });
+
+    _ = bws.label(txn, page, "Theme", .{ .dim = true });
+    const th = bws.enumRow(txn, page, &.{ "Dark", "Light" }, .{ .label = "Theme", .selected = @intFromBool(demo.light) });
+    siv.on(txn, th, .change, onTheme, null, demo);
+
+    _ = bws.separator(txn, page, .{});
+    _ = bws.label(txn, page, "Buttons", .{ .dim = true });
+    const buttons = bws.row(txn, page, .{});
+    inline for (.{ "Render", "Bake" }) |name| {
+        const b = bws.button(txn, buttons, name, .{});
+        siv.on(txn, b, .activate, onButton, null, demo);
+    }
+    _ = bws.button(txn, buttons, "Disabled", .{ .disabled = true });
+
+    const joined = bws.row(txn, page, .{ .joined = true });
+    inline for (.{ .{ "Add", bws.Icon.add }, .{ "Remove", bws.Icon.remove }, .{ "Copy", bws.Icon.copydown } }) |item| {
+        const b = bws.button(txn, joined, item[0], .{ .icon = item[1] });
+        siv.on(txn, b, .activate, onButton, null, demo);
+    }
+
+    _ = bws.separator(txn, page, .{ .line = true });
+    _ = bws.label(txn, page, "Toggles", .{ .dim = true });
+    const toggles = bws.column(txn, page, .{ .joined = true });
+    inline for (.{ "Snap", "Proportional Editing", "Auto Merge" }, 0..) |name, i| {
+        const t = bws.toggle(txn, toggles, name, .{ .value = i == 0 });
+        siv.on(txn, t, .change, onChange, null, demo);
+    }
+    inline for (.{ "Show Overlays", "Backface Culling" }, 0..) |name, i| {
+        const c = bws.checkbox(txn, page, name, .{ .value = i == 0 });
+        siv.on(txn, c, .change, onChange, null, demo);
+    }
+    _ = bws.checkbox(txn, page, "Mixed", .{ .indeterminate = true });
+    _ = bws.checkbox(txn, page, "Disabled", .{ .value = true, .disabled = true });
+
+    _ = bws.separator(txn, page, .{});
+    _ = bws.label(txn, page, "Viewport Shading", .{ .dim = true });
+    const shading = bws.enumRow(txn, page, bws.enumNames(Shading), .{ .label = "Viewport Shading", .selected = 1 });
+    siv.on(txn, shading, .change, onChange, null, demo);
+
+    _ = bws.separator(txn, page, .{});
+    demo.progress = bws.progress(txn, page, .{ .fraction = 0.35, .text = "35%", .label = "Render" });
+
+    _ = bws.separator(txn, page, .{});
+    demo.status = siv.text(txn, page, "Ready");
+    siv.setTextStyle(txn, demo.status, .{ .family = bws.metrics.font_family, .font_size = bws.metrics.font_size, .color_token = .muted_fg });
+    try siv.txnCommit(txn);
+}
+
+pub fn main(init: std.process.Init) !void {
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    const shot_dir: ?[]const u8 = if (args.len >= 3 and std.mem.eql(u8, args[1], "--screenshot")) args[2] else null;
+
+    const app = try siv.appCreate(if (shot_dir != null) .{
+        .backend = .headless,
+        .flags = .{ .no_system_fonts = true, .no_system_icons = true, .reduced_motion = true },
+    } else .{ .name = "bw-siv demo", .app_id = "org.bw.siv.demo" });
+    defer siv.appDestroy(app);
+    try bws.init(app, .{ .icon_dir = build_options.icon_dir });
+    try siv.appSetDefaultFont(app, bws.metrics.font_family);
+
+    var demo: Demo = .{ .app = app, .window = undefined };
+    demo.window = try siv.windowCreate(app, .{ .title = "bw-siv: Blender widgets for siv", .width = 344, .height = 520 });
+    try build(&demo);
+
+    if (shot_dir) |dir| return screenshots(init.io, init.gpa, &demo, dir);
+    try siv.appRun(app);
+}
+
+fn capture(io: std.Io, gpa: std.mem.Allocator, demo: *Demo, dir: std.Io.Dir, name: []const u8) !void {
+    if (!try siv.testSettle(demo.app, 5000)) return error.NotSettled;
+    var len: usize = 0;
+    var width: u32 = 0;
+    var height: u32 = 0;
+    try siv.testCapture(demo.window, &.{}, &len, &width, &height);
+    const pixels = try gpa.alloc(u8, len);
+    defer gpa.free(pixels);
+    try siv.testCapture(demo.window, pixels, &len, &width, &height);
+
+    const file = try dir.createFile(io, name, .{});
+    defer file.close(io);
+    var buf: [4096]u8 = undefined;
+    var writer = file.writer(io, &buf);
+    try png.write(&writer.interface, pixels, width, height);
+    try writer.end();
+    std.debug.print("wrote {s} ({d}x{d})\n", .{ name, width, height });
+}
+
+fn screenshots(io: std.Io, gpa: std.mem.Allocator, demo: *Demo, dir_path: []const u8) !void {
+    var dir = try std.Io.Dir.cwd().createDirPathOpen(io, dir_path, .{});
+    defer dir.close(io);
+    try capture(io, gpa, demo, dir, "basics-dark.png");
+    try bws.setTheme(demo.app, bws.Theme.light);
+    try capture(io, gpa, demo, dir, "basics-light.png");
+}

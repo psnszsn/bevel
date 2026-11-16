@@ -1,0 +1,13 @@
+.{
+    .name = .bw_siv,
+    .version = "0.1.0",
+    .fingerprint = 0x778cfe37b9ce66ec,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        .siv = .{
+            .url = "git+https://github.com/rockorager/siv#fb029d9f64fe438ec05d69e86a0ff3f87921a992",
+            .hash = "siv-0.1.0-AYWGQrCoqwDaAdHuEd4j155nU2xTnIK12mCPyChr6zJP",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "demo", "LICENSE", "README.md" },
+}

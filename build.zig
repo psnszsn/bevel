@@ -1,0 +1,43 @@
+const std = @import("std");
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+    const siv = b.dependency("siv", .{ .target = target, .optimize = optimize });
+    const siv_mod = siv.module("siv");
+
+    const bws = b.addModule("bws", .{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "siv", .module = siv_mod }},
+    });
+
+    // The demo finds Blender's icons in the source tree.
+    const options = b.addOptions();
+    options.addOptionPathDirectory("icon_dir", b.path("assets/icons"));
+
+    const exe = b.addExecutable(.{
+        .name = "bw-siv-demo",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("demo/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "siv", .module = siv_mod },
+                .{ .name = "bws", .module = bws },
+                .{ .name = "build_options", .module = options.createModule() },
+            },
+        }),
+    });
+    exe.root_module.addRPathSpecial("$ORIGIN/../lib");
+    b.installArtifact(exe);
+    b.installArtifact(siv.artifact("siv"));
+    b.getInstallStep().dependOn(&b.addInstallFileWithDir(siv.namedLazyPath("notices"), .prefix, "share/licenses/siv/NOTICES").step);
+
+    const run = b.addRunArtifact(exe);
+    run.step.dependOn(b.getInstallStep());
+    b.step("run", "Run the demo").dependOn(&run.step);
+}

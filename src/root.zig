@@ -1,0 +1,45 @@
+//! bw-siv: Blender's widgets for siv.
+//!
+//! Call `init` once after creating the application, then build widgets in
+//! transactions like siv's own:
+//!
+//!     try bws.init(app, .{ .icon_dir = "assets/icons" });
+//!     const col = bws.column(txn, root, .{});
+//!     const save = bws.button(txn, col, "Save", .{});
+//!     siv.on(txn, save, .activate, onSave, null, ctx);
+//!
+//! SPDX-License-Identifier: GPL-3.0-or-later
+
+const basic = @import("basic.zig");
+const state = @import("state.zig");
+
+pub const draw = @import("draw.zig");
+pub const widget = @import("widget.zig");
+pub const icons = @import("icons.zig");
+pub const metrics = @import("theme.zig");
+pub const Theme = metrics.Theme;
+pub const Color = metrics.Color;
+pub const Icon = icons.Icon;
+
+pub const init = state.init;
+pub const InitOptions = state.InitOptions;
+pub const setTheme = state.setTheme;
+pub const textWidth = state.textWidth;
+
+/// The theme in use.
+pub fn theme() *const Theme {
+    return &state.theme;
+}
+
+pub const column = basic.column;
+pub const row = basic.row;
+pub const LayoutOptions = basic.LayoutOptions;
+pub const label = basic.label;
+pub const button = basic.button;
+pub const toggle = basic.toggle;
+pub const checkbox = basic.checkbox;
+pub const enumRow = basic.enumRow;
+pub const enumNames = basic.enumNames;
+pub const displayName = basic.displayName;
+pub const separator = basic.separator;
+pub const progress = basic.progress;
