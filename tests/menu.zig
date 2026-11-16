@@ -166,3 +166,29 @@ test "popover: the panel holds the application's widgets" {
     // Using a widget in the panel keeps it open.
     try std.testing.expect(siv.testGetPopup(t.app) == popup);
 }
+
+var checks = [_]bws.MenuItem{.{ .label = "Wireframe", .checked = false, .id = 5 }};
+
+fn toggleCheck(_: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+    if (e.index == 5) checks[0].checked = !checks[0].checked.?;
+    return .handled;
+}
+
+test "menu: a checkable item the application flips shows its tick when reopened" {
+    var t = try h.Harness.init();
+    defer t.deinit();
+    checks[0].checked = false;
+    const txn = try siv.txnBegin(t.window);
+    const bar = bws.menuBar(txn, t.page);
+    siv.on(txn, bws.menuButton(txn, bar, "View", &checks), .select, toggleCheck, null, null);
+    try siv.txnCommit(txn);
+    try t.settle();
+
+    try t.click(.button, "View");
+    var popup = siv.testGetPopup(t.app);
+    try std.testing.expectEqual(.off, (try h.findIn(popup, .menu_item, "Wireframe")).checked);
+    try clickIn(&t, popup, .menu_item, "Wireframe");
+    try t.click(.button, "View");
+    popup = siv.testGetPopup(t.app);
+    try std.testing.expectEqual(.on, (try h.findIn(popup, .menu_item, "Wireframe")).checked);
+}

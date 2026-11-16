@@ -178,7 +178,8 @@ pub const file_menu = [_]bws.MenuItem{
     .separator,
     .{ .label = "Quit", .icon = .quit, .shortcut = "Ctrl Q", .id = @intFromEnum(Command.quit) },
 };
-pub const view_menu = [_]bws.MenuItem{
+/// Mutable: choosing a checkable item flips its tick for the next opening.
+pub var view_menu = [_]bws.MenuItem{
     .title("Viewport"),
     .{ .label = "Overlays", .checked = true, .id = @intFromEnum(Command.overlays) },
     .{ .label = "Wireframe", .checked = false, .id = @intFromEnum(Command.wireframe) },
@@ -223,6 +224,15 @@ pub fn onCommand(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callc
     if (command == .quit) {
         siv.appQuit(demo.app) catch {};
         return .handled;
+    }
+    // The menu shows the items as they are when it opens, so a checkable
+    // item is toggled by changing the item itself.
+    for (&view_menu) |*item| {
+        if (item.kind == .item and item.id == e.index) if (item.checked) |on| {
+            item.checked = !on;
+            demo.setStatus("{s}: {s}", .{ item.label, if (!on) "on" else "off" });
+            return .handled;
+        };
     }
     demo.setStatus("Menu: {s}", .{@tagName(command)});
     return .handled;
