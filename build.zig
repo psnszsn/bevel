@@ -37,6 +37,21 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(siv.artifact("siv"));
     b.getInstallStep().dependOn(&b.addInstallFileWithDir(siv.namedLazyPath("notices"), .prefix, "share/licenses/siv/NOTICES").step);
 
+    const tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/all.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "siv", .module = siv_mod },
+                .{ .name = "bws", .module = bws },
+                .{ .name = "build_options", .module = options.createModule() },
+            },
+        }),
+    });
+    b.step("test", "Run the headless widget tests").dependOn(&b.addRunArtifact(tests).step);
+
     const run = b.addRunArtifact(exe);
     run.step.dependOn(b.getInstallStep());
     b.step("run", "Run the demo").dependOn(&run.step);
