@@ -19,6 +19,16 @@ test "side tabs: a click selects and reports the index" {
     try std.testing.expectEqual(1, rec.index);
     try std.testing.expectEqual(.on, (try t.find(.tab, "Render")).selected);
     try std.testing.expectEqual(1, try siv.widgetGetValue(tabs));
+
+    // Pressing one tab and dragging onto another switches to it.
+    const from = try t.center(.tab, "Render");
+    const to = try t.center(.tab, "Tool");
+    try siv.testPointerMove(t.window, from[0], from[1]);
+    try siv.testPointerButton(t.window, .primary, true);
+    try siv.testPointerMove(t.window, to[0], to[1]);
+    try siv.testPointerButton(t.window, .primary, false);
+    try t.settle();
+    try std.testing.expectEqual(0, try siv.widgetGetValue(tabs));
 }
 
 test "hotkey: records the next key with its modifiers, Escape keeps the old one" {

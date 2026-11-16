@@ -37,7 +37,12 @@ const SideTabs = struct {
     count: u32 = 0,
 
     fn drawBack(_: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        (Ctx{ .d = d }).fillRect(.{ .x = 0, .y = 0, .w = w, .h = h }, state.theme.tabs_bg);
+        // The strip takes the colour of an unselected tab, so the selected
+        // one, in the region's colour, stands out in every theme.
+        const ctx: Ctx = .{ .d = d };
+        const r: Rect = .{ .x = 0, .y = 0, .w = w, .h = h };
+        ctx.fillRect(r, state.theme.tabs_bg);
+        ctx.fillRect(r, state.theme.tab.inner);
     }
 
     fn itemAt(self: *const SideTabs, index: u32) siv.Node {
@@ -118,18 +123,26 @@ const SideTabItem = struct {
         const r: Rect = .{ .x = 0, .y = 0, .w = w, .h = h };
         // The selected tab joins the region beside it.
         if (selected) {
-            ctx.fillRound(r, t.tab.radius(), .left, t.region_bg);
+            ctx.fillRound(r, t.tab.radius(), .left, t.tab.inner_sel);
         } else if (self.core.hover) {
-            ctx.fillRound(r, t.tab.radius(), .left, draw.blend3(t.tabs_bg, t.text, 0.08));
+            ctx.fillRound(r, t.tab.radius(), .left, t.tab.inner_sel.opacity(0.4));
         }
-        ctx.icon(self.icon, r, if (selected) t.text_hi else t.text.opacity(0.75));
+        ctx.icon(self.icon, r, if (selected) t.tab.text_sel else t.tab.text);
     }
 
     fn onPointer(user_data: ?*anyopaque, node: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
         const self = widget.cast(SideTabItem, user_data);
         if (self.core.track(e)) self.core.redraw(e.window);
+        const g = group(node) orelse return .pass;
         if (e.phase == .down and e.button == .primary) {
-            if (group(node)) |g| g.choose(e.window, self.index, false);
+            g.choose(e.window, self.index, false);
+        } else if (e.phase == .move and self.core.pressed) {
+            // As in Blender, dragging along the strip switches tabs.  The
+            // pressed tab keeps getting the moves, so find the tab the
+            // pointer is over from its offset.
+            const pitch = side + 1;
+            const over = @as(i64, self.index) + @as(i64, @intFromFloat(@floor(e.y / pitch)));
+            if (over >= 0 and over < g.count) g.choose(e.window, @intCast(over), false);
         }
         return .pass;
     }
