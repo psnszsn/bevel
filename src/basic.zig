@@ -340,7 +340,7 @@ const EnumRow = struct {
         var i: u32 = 0;
         while (n != .null) : (i += 1) {
             if (widget.get(RadioItem, n)) |item| {
-                item.core.disabled = self.disabled;
+                item.core.disabled = self.disabled or item.off;
                 const on = i == self.selected;
                 widget.semantics(txn, &item.core, .radio, .{
                     .checked = if (on) .on else .off,
@@ -356,6 +356,7 @@ const EnumRow = struct {
 
     fn choose(self: *EnumRow, window: siv.Window, index: u32, focus: bool) void {
         if (self.disabled or index >= self.count or index == self.selected) return;
+        if (self.off(index)) return;
         const txn = siv.txnBegin(window) catch return;
         self.selected = index;
         self.apply(txn);
@@ -372,10 +373,17 @@ const EnumRow = struct {
             .left, .up => -1,
             else => return .pass,
         };
-        const next = @as(i64, self.selected) + step;
+        // Disabled options are stepped over.
+        var next = @as(i64, self.selected) + step;
+        while (next >= 0 and next < self.count and self.off(@intCast(next))) next += step;
         if (next < 0 or next >= self.count) return .handled;
         self.choose(e.window, @intCast(next), true);
         return .handled;
+    }
+
+    fn off(self: *const EnumRow, index: u32) bool {
+        const item = widget.get(RadioItem, self.itemAt(index)) orelse return false;
+        return item.off;
     }
 
     fn setValue(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, value: f64) callconv(.c) void {
@@ -401,6 +409,14 @@ const EnumRow = struct {
 const RadioItem = struct {
     core: Core = .{},
     index: u32 = 0,
+    /// Disabled on its own, through `siv.widgetSetDisabled` on the item.
+    off: bool = false,
+
+    fn setDisabled(user_data: ?*anyopaque, txn: siv.Txn, node: siv.Node, value: bool) callconv(.c) void {
+        const self = widget.cast(RadioItem, user_data);
+        self.off = value;
+        if (group(node)) |g| g.apply(txn);
+    }
 
     fn group(node: siv.Node) ?*EnumRow {
         return widget.get(EnumRow, siv.nodeGetRelated(node, .parent));
@@ -435,7 +451,7 @@ const RadioItem = struct {
 };
 
 /// One of a few options, drawn joined.  Reports `change` on the returned
-/// node with the option's index.
+/// node with the option's index.  `enumItem` gives an option's node, to disable it alone.
 pub fn enumRow(txn: siv.Txn, parent: siv.Node, options: []const []const u8, opts: EnumOptions) siv.Node {
     if (options.len == 0 or opts.selected >= options.len) {
         siv.txnFail(txn, .error_invalid_argument);
@@ -455,9 +471,18 @@ pub fn enumRow(txn: siv.Txn, parent: siv.Node, options: []const []const u8, opts
         item.index = @intCast(i);
         siv.onDefault(txn, item.core.node, .pointer, RadioItem.onPointer, null, item);
         siv.onDefault(txn, item.core.node, .activate, RadioItem.onActivate, null, item);
+        siv.setWidget(txn, item.core.node, .{ .user_data = item, .set_disabled = RadioItem.setDisabled });
     }
     self.apply(txn);
     return root;
+}
+
+/// The node of an `enumRow`'s option at `index`, or null. `siv.widgetSetDisabled` on it greys
+/// out that option alone: it cannot be chosen, and the arrow keys step over it.
+pub fn enumItem(enum_row: siv.Node, index: u32) siv.Node {
+    const self = widget.get(EnumRow, enum_row) orelse return .null;
+    if (index >= self.count) return .null;
+    return self.itemAt(index);
 }
 
 /// "some_name" as "Some Name", for showing an enum's tags.

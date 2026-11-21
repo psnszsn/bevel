@@ -80,6 +80,38 @@ test "enum row: click and arrow keys choose, and report the index" {
     try std.testing.expectEqual(.on, (try t.find(.radio, "Wire")).checked);
 }
 
+test "enum row: a disabled option cannot be chosen, and the arrow keys step over it" {
+    var t = try h.Harness.init();
+    defer t.deinit();
+    var rec: h.Recorder = .{};
+    const txn = try siv.txnBegin(t.window);
+    const shading = bws.enumRow(txn, t.page, &.{ "Wire", "Solid", "Rendered" }, .{ .label = "Shading" });
+    siv.on(txn, shading, .change, h.Recorder.handler, null, &rec);
+    siv.widgetSetDisabled(txn, bws.enumItem(shading, 1), true);
+    try std.testing.expectEqual(siv.Node.null, bws.enumItem(shading, 3));
+    try siv.txnCommit(txn);
+    try t.settle();
+
+    try std.testing.expect((try t.find(.radio, "Solid")).flags.disabled);
+    try std.testing.expect(!(try t.find(.radio, "Rendered")).flags.disabled);
+    try t.click(.radio, "Solid");
+    try std.testing.expectEqual(0, rec.count);
+    try std.testing.expectEqual(.off, (try t.find(.radio, "Solid")).checked);
+
+    try t.click(.radio, "Wire");
+    try t.key(.right);
+    try std.testing.expectEqual(2, rec.index);
+    try std.testing.expectEqual(2, try siv.widgetGetValue(shading));
+
+    // Enabled again, it can be chosen.
+    const txn2 = try siv.txnBegin(t.window);
+    siv.widgetSetDisabled(txn2, bws.enumItem(shading, 1), false);
+    try siv.txnCommit(txn2);
+    try t.settle();
+    try t.click(.radio, "Solid");
+    try std.testing.expectEqual(1, rec.index);
+}
+
 test "joined row: widgets share the width and touch" {
     var t = try h.Harness.init();
     defer t.deinit();

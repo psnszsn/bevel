@@ -44,6 +44,7 @@ pub const button = basic.button;
 pub const toggle = basic.toggle;
 pub const checkbox = basic.checkbox;
 pub const enumRow = basic.enumRow;
+pub const enumItem = basic.enumItem;
 pub const enumNames = basic.enumNames;
 pub const displayName = basic.displayName;
 pub const separator = basic.separator;
