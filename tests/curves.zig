@@ -2,11 +2,11 @@
 
 const std = @import("std");
 const siv = @import("siv");
-const bws = @import("bws");
+const bevel = @import("bevel");
 const h = @import("harness.zig");
 
 test "colour ramp: evaluates between stops" {
-    var ramp: bws.ColorRamp = .default;
+    var ramp: bevel.ColorRamp = .default;
     try std.testing.expectApproxEqAbs(0.25, ramp.evaluate(0.25)[0], 1e-6);
     ramp.interpolation = .constant;
     try std.testing.expectEqual(0, ramp.evaluate(0.9)[0]);
@@ -15,10 +15,10 @@ test "colour ramp: evaluates between stops" {
 test "colour ramp: a click selects the nearest stop, dragging moves it, X removes it" {
     var t = try h.Harness.init();
     defer t.deinit();
-    var ramp: bws.ColorRamp = .default;
+    var ramp: bevel.ColorRamp = .default;
     var rec: h.Recorder = .{};
     const txn = try siv.txnBegin(t.window);
-    const node = bws.colorRamp(txn, t.page, &ramp);
+    const node = bevel.colorRamp(txn, t.page, .{ .ramp = &ramp });
     siv.on(txn, node, .change, h.Recorder.handler, null, &rec);
     try siv.txnCommit(txn);
     try t.settle();
@@ -52,11 +52,11 @@ test "colour ramp: a click selects the nearest stop, dragging moves it, X remove
 test "curve: evaluates smoothly, a click on it adds a point that drags" {
     var t = try h.Harness.init();
     defer t.deinit();
-    var curve: bws.Curve = .default;
+    var curve: bevel.Curve = .default;
     try std.testing.expectApproxEqAbs(0.5, curve.evaluate(0.5), 1e-5);
     var rec: h.Recorder = .{};
     const txn = try siv.txnBegin(t.window);
-    const node = bws.curveMapping(txn, t.page, &curve, .{ .height = 6 });
+    const node = bevel.curveMapping(txn, t.page, .{ .curve = &curve, .height = 6 });
     siv.on(txn, node, .change, h.Recorder.handler, null, &rec);
     try siv.txnCommit(txn);
     try t.settle();

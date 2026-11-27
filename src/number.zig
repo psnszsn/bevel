@@ -26,8 +26,10 @@ const theme = @import("theme.zig");
 const state = @import("state.zig");
 const widget = @import("widget.zig");
 const edit = @import("edit.zig");
+const face = @import("face.zig");
 
 const Core = widget.Core;
+const Face = face.Face;
 const Rect = draw.Rect;
 const Ctx = draw.Ctx;
 
@@ -97,6 +99,7 @@ pub fn drawNumberBase(ctx: Ctx, r: Rect, rad: f32, corners: draw.Corners, emboss
 
 const Number = struct {
     core: Core = .{},
+    face: Face = .{},
     spec: input.Spec = .{},
     precision: u8 = 3,
     value: f64 = 0,
@@ -109,6 +112,20 @@ const Number = struct {
     locked: bool = false,
     saw_relative: bool = false,
     editor: edit.Overlay = .{},
+    /// In the base, back to front: the slider's fill, the number field's
+    /// three zones (the end ones with their arrows), the texts, and the
+    /// outline, which Blender draws over everything.
+    fill: siv.Node = .null,
+    /// The slider's fill sits in this, which cuts it to the rounded base.
+    track: siv.Node = .null,
+    zones: [3]siv.Node = @splat(.null),
+    arrows: [2]siv.Node = @splat(.null),
+    texts: siv.Node = .null,
+    label_text: siv.Node = .null,
+    value_text: siv.Node = .null,
+    /// The least width for the value as first shown, without the label.
+    value_w: f32 = 0,
+    outline: siv.Node = .null,
 
     fn format(self: *const Number, buf: []u8, suffix: bool) []const u8 {
         return input.formatValue(buf, self.value, self.spec.integer, self.precision, if (suffix) self.suffix else "");
@@ -118,7 +135,7 @@ const Number = struct {
         return @min(@floor(w / 3), @floor(self.core.height * 0.7));
     }
 
-    fn apply(self: *Number, txn: siv.Txn) void {
+    pub fn apply(self: *Number, txn: siv.Txn) void {
         var buf: [64]u8 = undefined;
         widget.semantics(txn, &self.core, if (self.spec.slider) .slider else .spin_button, .{
             .value_min = self.spec.min,
@@ -128,7 +145,7 @@ const Number = struct {
             .value_text = self.format(&buf, true),
             .flags = .{ .focusable = true, .has_value = true },
         });
-        siv.invalidate(txn, self.core.node);
+        self.style(txn);
     }
 
     /// Sets the value as the user did: redraws and reports the change.
@@ -149,7 +166,7 @@ const Number = struct {
             siv.windowSetPointerConstraint(window, self.core.node, .none, .{}) catch {};
             const txn = siv.txnBegin(window) catch return;
             siv.setCursor(txn, self.core.node, .ew_resize);
-            siv.invalidate(txn, self.core.node);
+            self.style(txn);
             siv.txnCommit(txn) catch {};
         } else {
             self.core.redraw(window);
@@ -322,6 +339,10 @@ const Number = struct {
 
     fn setValue(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, value: f64) callconv(.c) void {
         const self = widget.cast(Number, user_data);
+        if (!std.math.isFinite(value)) {
+            siv.txnFail(txn, .error_invalid_argument);
+            return;
+        }
         self.value = self.spec.clamp(value);
         self.apply(txn);
     }
@@ -332,7 +353,7 @@ const Number = struct {
 
     fn setRange(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, min: f64, max: f64, step: f64) callconv(.c) void {
         const self = widget.cast(Number, user_data);
-        if (!(min <= max)) {
+        if (!(min <= max) or !std.math.isFinite(min) or !std.math.isFinite(max) or !(step >= 0) or !std.math.isFinite(step)) {
             siv.txnFail(txn, .error_invalid_argument);
             return;
         }
@@ -340,6 +361,14 @@ const Number = struct {
         self.spec.max = max;
         if (step > 0) self.spec.step = step;
         self.value = self.spec.clamp(self.value);
+        self.apply(txn);
+    }
+
+    /// The label shown at the start, also the accessible name.
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(Number, user_data);
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        face.setText(txn, self.label_text, self.core.label);
         self.apply(txn);
     }
 
@@ -353,108 +382,156 @@ const Number = struct {
         return widget.cast(Number, user_data).core.node;
     }
 
-    fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        const self = widget.cast(Number, user_data);
-        const ctx: Ctx = .{ .d = d };
-        const t = &state.theme;
-        const p = widget.placement(&self.core);
-        const r = widget.baseRect(&self.core, p, w, h);
-        const emboss = !p.joined_down;
-
-        if (self.editor.active()) {
-            // The field being typed in looks like a text field
-            // (`widget_state` with UI_STATE_TEXT_INPUT).
-            var colors = draw.widgetState(t.textfield, .{ .select = true });
-            colors.swapShade();
-            var base: draw.Base = .init(r, colors.radius(), p.corners);
-            base.emboss = emboss;
-            base.draw(ctx, colors);
-            return;
-        }
-
-        const flags: draw.Flags = .{
+    fn flags(self: *const Number) draw.Flags {
+        return .{
             .hover = (self.core.hover or self.dragging) and !self.core.disabled,
             .select = self.dragging and self.drag.mode != .pending,
             .disabled = self.core.disabled,
         };
-        var buf: [64]u8 = undefined;
-        const shown = self.format(&buf, true);
+    }
+
+    fn colors(self: *const Number) theme.WidgetColors {
+        return draw.widgetState(if (self.spec.slider) state.theme.numslider else state.theme.num, self.flags());
+    }
+
+    /// The arrow zones' width, from the height: Blender takes a third of
+    /// the width when that is less, which a field this wide never is.
+    fn zoneWidth(self: *const Number) f32 {
+        return @floor(self.core.height * 0.7);
+    }
+
+    fn style(self: *Number, txn: siv.Txn) void {
+        self.core.min_w = self.value_w + if (self.core.label.len > 0) state.textWidth(self.core.label) + theme.pad else 0;
+        const t = &state.theme;
+        const p = face.place(txn, &self.core, self.face, .{});
+        const typing = self.editor.active();
+        // The field being typed in looks like a text field
+        // (`widget_state` with UI_STATE_TEXT_INPUT).
+        const c = if (typing) draw.widgetState(t.textfield, .{ .select = true }) else self.colors();
+        const f = self.flags();
+        const rad = face.baseRadius(&self.core, p, c.radius(), p.corners);
+        const zoned = !self.spec.slider and f.hover and !typing;
+        const outline = c.outline.a != 0;
+        siv.setVisual(txn, self.face.base, .{
+            // Hovered, the zones cover the base.
+            .background = if (zoned) .{} else c.inner.toSiv(),
+            .radius = p.corners.visual(rad),
+            .shadows = face.embossLine(outline and !p.joined_down),
+        });
+        siv.setVisual(txn, self.outline, .{
+            .border_color = if (outline) c.outline.toSiv() else .{},
+            .border_width = if (outline) 1 else 0,
+            .radius = p.corners.visual(rad),
+            .flags = .{ .no_hit_test = true },
+        });
+        siv.setHidden(txn, self.texts, typing);
+
         if (self.spec.slider) {
+            // `widget_numslider`: the part up to the value in the item
+            // colour, cut by the rounded base.
             const span = self.spec.max - self.spec.min;
             const factor: f32 = if (span != 0) @floatCast((self.value - self.spec.min) / span) else 0;
-            const colors = draw.widgetState(t.numslider, flags);
-            drawSlider(ctx, r, p.corners, emboss, colors, flags, factor);
-            self.texts(ctx, w, shown, colors.text);
+            siv.setHidden(txn, self.fill, typing);
+            siv.setVisual(txn, self.track, .{ .radius = p.corners.visual(rad), .flags = .{ .clip = true, .no_hit_test = true } });
+            siv.setVisual(txn, self.fill, .{ .background = (draw.Color{ .r = c.item.r, .g = c.item.g, .b = c.item.b, .a = c.inner.a }).toSiv(), .flags = .{ .no_hit_test = true } });
+            siv.setDefaultLayout(txn, self.fill, .{
+                .width = .{ .unit = .fraction, .value = std.math.clamp(factor, 0, 1) },
+                .inset_start = 0,
+                .inset_top = 0,
+                .inset_bottom = 0,
+                .flags = .{ .inset_start = true, .inset_top = true, .inset_bottom = true },
+            });
         } else {
-            const colors = draw.widgetState(t.num, flags);
-            drawNumberBase(ctx, r, colors.radius(), p.corners, emboss, colors, flags, self.zone, self.handleWidth(w));
-            self.texts(ctx, w, shown, colors.text);
+            // `widget_numbut`: hovered, the field splits into the arrow
+            // zones and the middle, and the one under the pointer lights up.
+            const zone_corners = [3]draw.Corners{ p.corners.intersect(.left), p.corners.intersect(.right), .none };
+            const which = [3]Zone{ .left, .right, .middle };
+            for (self.zones, 0..) |z, i| {
+                siv.setHidden(txn, z, !zoned);
+                var zc = c;
+                if (self.zone == which[i]) draw.activeColor(&zc);
+                siv.setVisual(txn, z, .{ .background = zc.inner.toSiv(), .radius = zone_corners[i].visual(rad), .flags = .{ .no_hit_test = true } });
+            }
+            for (self.arrows) |a| siv.invalidate(txn, a);
         }
+
+        var buf: [64]u8 = undefined;
+        face.setText(txn, self.value_text, self.format(&buf, true));
+        // With a label, it takes the row and the value sits at the end;
+        // without, the value is centred.
+        const labelled = self.core.label.len > 0;
+        siv.setDefaultLayout(txn, self.value_text, .{ .grow = if (labelled) 0 else 1, .shrink = if (labelled) 0 else 1, .flags = .{ .no_shrink = labelled } });
+        face.setTextColor(txn, self.value_text, c.text, if (labelled) .right else .center);
+        face.setTextColor(txn, self.label_text, c.text, .left);
     }
 
-    /// Label at the left and value at the right, or the value centred.
-    fn texts(self: *const Number, ctx: Ctx, w: f32, value: []const u8, color: draw.Color) void {
-        const num_but_padding_factor = 0.425;
-        const height = self.core.height;
-        const padding = @floor(num_but_padding_factor * height) + theme.pad;
-        const tr: Rect = .{ .x = padding, .y = 0, .w = @max(0, w - 2 * padding), .h = height };
-        if (self.core.label.len == 0) {
-            ctx.text(tr, value, color, .center);
-            return;
+    fn drawArrow(self: *const Number, d: siv.Draw, w: f32, h: f32, side: draw.Side) void {
+        const c = self.colors();
+        const color: draw.Color = .{ .r = c.text.r, .g = c.text.g, .b = c.text.b, .a = c.item.a };
+        (Ctx{ .d = d }).numberArrow(.{ .w = w, .h = h }, 0.6, side, color);
+    }
+
+    fn drawLeft(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
+        widget.cast(Number, user_data).drawArrow(d, w, h, .left);
+    }
+
+    fn drawRight(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
+        widget.cast(Number, user_data).drawArrow(d, w, h, .right);
+    }
+
+    /// The base's content, back to front.
+    fn buildContent(self: *Number, txn: siv.Txn) void {
+        const base = self.face.base;
+        if (self.spec.slider) {
+            self.track = siv.stack(txn, base, .{});
+            siv.setDefaultLayout(txn, self.track, .{
+                .inset_start = 0,
+                .inset_end = 0,
+                .inset_top = 0,
+                .inset_bottom = 0,
+                .flags = .{ .inset_start = true, .inset_end = true, .inset_top = true, .inset_bottom = true },
+            });
+            siv.setSemantics(txn, self.track, .{ .role = .none });
+            self.fill = siv.box(txn, self.track);
+            siv.setSemantics(txn, self.fill, .{ .role = .none });
+        } else {
+            const zw = self.zoneWidth();
+            const at = [3]siv.LayoutDesc.Options{
+                .{ .width = .{ .unit = .px, .value = zw + 1 }, .inset_start = 0, .flags = .{ .inset_start = true } },
+                .{ .width = .{ .unit = .px, .value = zw + 1 }, .inset_end = 0, .flags = .{ .inset_end = true } },
+                .{ .inset_start = zw - 1, .inset_end = zw - 1, .flags = .{ .inset_start = true, .inset_end = true } },
+            };
+            for (&self.zones, at) |*z, l_in| {
+                var l = l_in;
+                l.inset_top = 0;
+                l.inset_bottom = 0;
+                l.flags.inset_top = true;
+                l.flags.inset_bottom = true;
+                z.* = siv.box(txn, base);
+                siv.setDefaultLayout(txn, z.*, l);
+                siv.setSemantics(txn, z.*, .{ .role = .none });
+            }
+            self.arrows[0] = face.glyph(txn, self.zones[0], zw + 1, self.core.height, drawLeft, self);
+            self.arrows[1] = face.glyph(txn, self.zones[1], zw + 1, self.core.height, drawRight, self);
         }
-        const vw = state.textWidth(value);
-        const lr: Rect = .{ .x = tr.x, .y = tr.y, .w = @max(0, tr.w - vw - theme.pad), .h = tr.h };
-        ctx.text(lr, self.core.label, color, .left);
-        ctx.text(tr, value, color, .right);
+        // Label at the left and value at the right, or the value centred.
+        const num_but_padding_factor = 0.425;
+        const padding = @floor(num_but_padding_factor * self.core.height) + theme.pad;
+        self.texts = siv.flex(txn, base, .{ .axis = .row, .align_items = .center, .gap = theme.pad });
+        siv.setDefaultLayout(txn, self.texts, .{
+            .height = .{ .unit = .px, .value = self.core.height },
+            .padding = .{ .start = padding, .end = padding },
+            .inset_start = 0,
+            .inset_top = 0,
+            .inset_end = 0,
+            .flags = .{ .inset_start = true, .inset_top = true, .inset_end = true },
+        });
+        siv.setSemantics(txn, self.texts, .{ .role = .none });
+        self.label_text = face.textGrow(txn, self.texts, self.core.label);
+        self.value_text = face.text(txn, self.texts, "");
+        self.outline = face.plate(txn, base, .{});
     }
 };
-
-/// `widget_numslider`: the part up to the value is filled with the item
-/// colour.
-fn drawSlider(ctx: Ctx, r: Rect, corners_in: draw.Corners, emboss: bool, colors_in: theme.WidgetColors, flags: draw.Flags, factor_in: f32) void {
-    var colors = colors_in;
-    const rad = colors.radius();
-    var base: draw.Base = .init(r, rad, corners_in);
-    base.outline = false;
-    base.emboss = emboss;
-    base.draw(ctx, colors);
-    {
-        var corners = corners_in;
-        const outline = colors.outline;
-        colors.outline = .{ .r = colors.item.r, .g = colors.item.g, .b = colors.item.b, .a = colors.outline.a };
-        colors.inner = .{ .r = colors.item.r, .g = colors.item.g, .b = colors.item.b, .a = colors.inner.a };
-        if (!flags.select) colors.swapShade();
-        var r1 = r;
-        var keep: f32 = 1.0;
-        const factor = std.math.clamp(factor_in, 0, 1);
-        const factor_ui = factor * r.w;
-        const min_width = 2 * rad;
-        if (factor_ui > r.w - rad) {
-            // Nearly full: the fill has both ends rounded and is cut off.
-            keep = factor;
-        } else if (factor_ui > min_width) {
-            corners = corners.intersect(.left);
-            r1.w = @floor(factor_ui);
-        } else {
-            // Too narrow to draw rounded: draw the least width and cut it.
-            corners = corners.intersect(.left);
-            r1.w = @floor(min_width);
-            keep = if (min_width > 0) factor_ui / min_width else 0;
-        }
-        var fill: draw.Base = .init(r1, rad, corners);
-        fill.outline = false;
-        fill.emboss = false;
-        ctx.clip(.{ .x = r1.x, .y = r1.y - 1, .w = @ceil(r1.w * keep), .h = r1.h + 2 });
-        fill.draw(ctx, colors);
-        ctx.unclip();
-        colors.outline = outline;
-        if (!flags.select) colors.swapShade();
-    }
-    base.outline = true;
-    base.inner = false;
-    base.emboss = false;
-    base.draw(ctx, colors);
-}
 
 fn build(txn: siv.Txn, parent: siv.Node, o: NumberOptions, is_slider: bool) siv.Node {
     var spec: input.Spec = .{ .integer = o.integer, .slider = is_slider };
@@ -469,19 +546,29 @@ fn build(txn: siv.Txn, parent: siv.Node, o: NumberOptions, is_slider: bool) siv.
         spec.step = s;
     };
     spec.degrees = std.mem.indexOf(u8, o.suffix, "°") != null;
+    // As siv's own sliders: finite numbers, an ordered range, a step that
+    // is not negative, and at most 15 decimals.
+    var valid = std.math.isFinite(o.value) and spec.min <= spec.max and o.precision <= 15;
+    for ([_]?f64{ o.min, o.max, o.step, o.default }) |given| {
+        if (given) |v| valid = valid and std.math.isFinite(v);
+    }
+    if (o.step) |s| valid = valid and s >= 0;
+    if (!valid) {
+        siv.txnFail(txn, .error_invalid_argument);
+        return .null;
+    }
 
     var buf: [64]u8 = undefined;
     const value = spec.clamp(o.value);
     const shown = input.formatValue(&buf, value, spec.integer, o.precision, o.suffix);
-    var min_w = state.textWidth(shown) + 2 * theme.pad + theme.unit;
-    if (o.label.len > 0) min_w += state.textWidth(o.label) + theme.pad;
 
     var tail: [256]u8 = undefined;
     const both = std.fmt.bufPrint(&tail, "{s}{s}", .{ o.label, o.suffix }) catch {
         siv.txnFail(txn, .error_invalid_argument);
         return .null;
     };
-    const self = widget.leaf(Number, txn, parent, both, min_w, Number.drawFn, .{ .stacked = true, .interactive = false }) orelse return .null;
+    const self = face.leaf(Number, txn, parent, both, 0, .{ .interactive = false, .stack = true }) orelse return .null;
+    self.value_w = state.textWidth(shown) + 2 * theme.pad + theme.unit;
     self.suffix = self.core.label[o.label.len..];
     self.core.label = self.core.label[0..o.label.len];
     self.spec = spec;
@@ -489,6 +576,7 @@ fn build(txn: siv.Txn, parent: siv.Node, o: NumberOptions, is_slider: bool) siv.
     self.value = value;
     self.default = o.default;
     self.core.disabled = o.disabled;
+    self.buildContent(txn);
 
     const node = self.core.node;
     siv.onDefault(txn, node, .pointer, Number.onPointer, null, self);
@@ -498,6 +586,7 @@ fn build(txn: siv.Txn, parent: siv.Node, o: NumberOptions, is_slider: bool) siv.
     siv.setCursor(txn, node, .ew_resize);
     siv.setWidget(txn, self.core.root, .{
         .user_data = self,
+        .set_label = Number.setLabel,
         .set_value = Number.setValue,
         .get_value = Number.getValue,
         .set_range = Number.setRange,

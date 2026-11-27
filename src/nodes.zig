@@ -1061,7 +1061,13 @@ fn drawNode(ctx: Ctx, graph: *const Graph, n: *const Node, index: usize, xf: Xfo
 
 /// The node editor for `graph`, which must outlive it.  Give it a size
 /// with `siv.setLayout`; it fills what it is offered.
-pub fn nodeEditor(txn: siv.Txn, parent: siv.Node, graph: *Graph) siv.Node {
+pub const NodeEditorOptions = struct {
+    /// The graph it shows and edits.  Borrowed: must outlive the widget.
+    graph: *Graph,
+};
+
+pub fn nodeEditor(txn: siv.Txn, parent: siv.Node, opts: NodeEditorOptions) siv.Node {
+    const graph = opts.graph;
     // A stack, so an editor can sit over a field while its value is typed.
     const root = siv.stack(txn, parent, .{ .align_x = .stretch, .align_y = .stretch });
     if (root == .null) return root;

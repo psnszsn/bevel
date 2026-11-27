@@ -1,8 +1,8 @@
 //! A siv editor laid over a widget while its value is typed.
 //!
-//! The widget must be built stacked (`widget.LeafOptions.stacked`), so the
-//! editor can be a sibling of its canvas.  Enter or losing focus accepts the
-//! text, Escape drops it.
+//! The editor goes in the widget's root, which is a stack (`face.zig`), or
+//! at a place given over a canvas (`beginAt`, the node editor).  Enter or
+//! losing focus accepts the text, Escape drops it.
 //!
 //! SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -76,9 +76,13 @@ pub const Overlay = struct {
         siv.setSelection(txn, ed, @intCast(text.len), 0);
         siv.on(txn, ed, .key, onKey, null, self);
         siv.on(txn, ed, .focus, onFocus, null, self);
-        siv.invalidate(txn, core.node);
-        siv.txnCommit(txn) catch return;
+        // The widget shows that it is being typed in.
         self.* = .{ .node = ed, .core = core, .ctx = ctx, .end_fn = end_fn };
+        core.refresh(txn);
+        siv.txnCommit(txn) catch {
+            self.* = .{};
+            return;
+        };
         siv.nodeFocus(ed) catch {};
     }
 
@@ -91,12 +95,13 @@ pub const Overlay = struct {
         const core = self.core.?;
         const end_fn = self.end_fn.?;
         const ctx = self.ctx;
+        const node = self.node;
+        self.* = .{};
         if (siv.txnBegin(window)) |txn| {
-            siv.remove(txn, self.node);
-            siv.invalidate(txn, core.node);
+            siv.remove(txn, node);
+            core.refresh(txn);
             siv.txnCommit(txn) catch {};
         } else |_| {}
-        self.* = .{};
         if (refocus) siv.nodeFocus(core.node) catch {};
         end_fn(ctx, window, if (accept) buf[0..n] else null);
     }

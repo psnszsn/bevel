@@ -1,5 +1,5 @@
-//! Blender's icon names and kinds.  Generated from bw's icon table, which
-//! comes from Blender's icons_svg (GPL-2.0-or-later).  Do not edit.
+//! Blender's icon names and kinds, generated from Blender's icons_svg
+//! (GPL-2.0-or-later).  Do not edit.
 //!
 //! SPDX-License-Identifier: GPL-2.0-or-later
 

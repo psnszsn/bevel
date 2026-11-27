@@ -19,6 +19,7 @@ const state = @import("state.zig");
 const widget = @import("widget.zig");
 const basic = @import("basic.zig");
 const number = @import("number.zig");
+const face = @import("face.zig");
 const text_mod = @import("text.zig");
 const menu = @import("menu.zig");
 
@@ -159,7 +160,7 @@ const Picker = struct {
         const values = [7]f32{ self.color[0], self.color[1], self.color[2], self.hsv.h, self.hsv.s, self.hsv.v, self.color[3] };
         for (self.sliders, values, 0..) |node, v, i| {
             if (node == .null) continue;
-            if (except) |f| if (@intFromEnum(f) == i) continue;
+            if (except) |f| if (@backingInt(f) == i) continue;
             siv.widgetSetValue(txn, node, v);
         }
         if (self.hex != .null and except != .hex) {
@@ -191,7 +192,7 @@ const Picker = struct {
         const v: f32 = @floatCast(e.value);
         switch (slot.field) {
             .red, .green, .blue => {
-                self.color[@intFromEnum(slot.field)] = v;
+                self.color[@backingInt(slot.field)] = v;
                 self.hsv.follow(self.rgb());
             },
             .hue => self.hsv.h = v,
@@ -387,7 +388,7 @@ fn buildPicker(txn: siv.Txn, parent: siv.Node, opts: PickerOptions) ?*Picker {
     siv.setDefaultLayout(txn, root, .{ .width = .{ .unit = .px, .value = 10 * theme.unit }, .flags = .{ .no_shrink = true } });
     self.color = opts.color;
     self.hsv = .fromRgb(self.rgb());
-    for (&self.slots, 0..) |*slot, i| slot.* = .{ .picker = self, .field = @enumFromInt(i) };
+    for (&self.slots, 0..) |*slot, i| slot.* = .{ .picker = self, .field = @fromBackingInt(@intCast(i)) };
 
     const area = 7.5 * theme.unit;
     switch (opts.kind) {
@@ -405,8 +406,8 @@ fn buildPicker(txn: siv.Txn, parent: siv.Node, opts: PickerOptions) ?*Picker {
         },
     }
     _ = basic.separator(txn, root, .{});
-    const mode = basic.enumRow(txn, root, &.{ "RGB", "HSV", "Hex" }, .{ .label = "Colour Model" });
-    siv.on(txn, mode, .change, Picker.onMode, null, &self.slots[@intFromEnum(Field.mode)]);
+    const mode = basic.enumRow(txn, root, .{ .options = &.{ "RGB", "HSV", "Hex" }, .label = "Colour Model" });
+    siv.on(txn, mode, .change, Picker.onMode, null, &self.slots[@backingInt(Field.mode)]);
     _ = basic.separator(txn, root, .{});
 
     const names = [_][]const u8{ "Red", "Green", "Blue", "Hue", "Saturation", "Value" };
@@ -426,15 +427,15 @@ fn buildPicker(txn: siv.Txn, parent: siv.Node, opts: PickerOptions) ?*Picker {
     const c = toColor(self.rgb(), 1);
     const hex = std.fmt.bufPrint(&buf, "{x:0>2}{x:0>2}{x:0>2}", .{ c.r, c.g, c.b }) catch "";
     self.hex = text_mod.textField(txn, self.groups[2], .{ .label = "Hex", .text = hex });
-    siv.on(txn, self.hex, .change, Picker.onHex, null, &self.slots[@intFromEnum(Field.hex)]);
+    siv.on(txn, self.hex, .change, Picker.onHex, null, &self.slots[@backingInt(Field.hex)]);
     siv.setHidden(txn, self.groups[1], true);
     siv.setHidden(txn, self.groups[2], true);
 
     if (opts.alpha) {
         _ = basic.separator(txn, root, .{});
         const a = number.slider(txn, root, .{ .label = "Alpha", .value = self.color[3] });
-        self.sliders[@intFromEnum(Field.alpha)] = a;
-        siv.on(txn, a, .change, Picker.onSlider, null, &self.slots[@intFromEnum(Field.alpha)]);
+        self.sliders[@backingInt(Field.alpha)] = a;
+        siv.on(txn, a, .change, Picker.onSlider, null, &self.slots[@backingInt(Field.alpha)]);
     }
     return self;
 }
@@ -459,37 +460,75 @@ pub const SwatchOptions = struct {
 
 const Swatch = struct {
     core: Core = .{},
+    face: face.Face = .{},
     color: Rgba = .{ 1, 1, 1, 1 },
     alpha: bool = true,
     kind: PickerKind = .circle,
     window: siv.Window = .null,
     open: bool = false,
+    /// In the base: the colour, drawn; the outline over it; and the ring
+    /// shown while hovered or open.
+    fill: siv.Node = .null,
+    outline: siv.Node = .null,
+    ring: siv.Node = .null,
 
-    fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
+    pub fn apply(self: *Swatch, txn: siv.Txn) void {
+        widget.semantics(txn, &self.core, .button, .{ .flags = .{ .focusable = true } });
+        const colors = draw.widgetState(state.theme.regular, .{ .disabled = self.core.disabled });
+        const p = face.place(txn, &self.core, self.face, .{});
+        const rad = face.baseRadius(&self.core, p, colors.radius(), p.corners);
+        const outline = colors.outline.a != 0;
+        siv.setVisual(txn, self.face.base, .{
+            .radius = p.corners.visual(rad),
+            .flags = .{ .clip = true },
+            .shadows = face.embossLine(outline and !p.joined_down),
+        });
+        siv.setVisual(txn, self.outline, .{
+            .border_color = colors.outline.toSiv(),
+            .border_width = if (outline) 1 else 0,
+            .radius = p.corners.visual(rad),
+            .flags = .{ .no_hit_test = true },
+        });
+        siv.setVisual(txn, self.ring, .{
+            .border_color = state.theme.text.opacity(0.35).toSiv(),
+            .border_width = 1,
+            .radius = p.corners.visual(rad),
+            .flags = .{ .no_hit_test = true },
+        });
+        siv.setHidden(txn, self.ring, !((self.core.hover or self.open) and !self.core.disabled));
+        siv.invalidate(txn, self.fill);
+    }
+
+    /// The accessible name.
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(Swatch, user_data);
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        self.apply(txn);
+    }
+
+    fn setDisabled(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, value: bool) callconv(.c) void {
+        const self = widget.cast(Swatch, user_data);
+        self.core.disabled = value;
+        self.apply(txn);
+    }
+
+    /// The colour; with alpha below one, the left half opaque and the
+    /// right half over a checkerboard.  The base's rounding cuts it.
+    fn drawFill(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
         const self = widget.cast(Swatch, user_data);
         const ctx: Ctx = .{ .d = d };
-        const colors = draw.widgetState(state.theme.regular, .{ .disabled = self.core.disabled });
-        const p = widget.placement(&self.core);
-        const r = widget.baseRect(&self.core, p, w, h);
-        var base: draw.Base = .init(r, colors.radius(), p.corners);
-        base.emboss = !p.joined_down;
-        const solid = toColor(.{ self.color[0], self.color[1], self.color[2] }, 1);
+        const r: Rect = .{ .w = w, .h = h };
         var shown = toColor(.{ self.color[0], self.color[1], self.color[2] }, self.color[3]);
         if (self.core.disabled) shown = shown.opacity(0.5);
         if (self.alpha and self.color[3] < 1) {
-            // Left half opaque, right half over a checkerboard.
-            const half_x = @floor(r.w / 2);
-            const right: Rect = .{ .x = half_x, .y = r.y, .w = r.w - half_x, .h = r.h };
-            ctx.checker(right.inset(1), @max(0, base.rad - 1), p.corners.intersect(.right), 4);
-            ctx.fillRound(.{ .x = r.x + 1, .y = r.y + 1, .w = half_x - 1, .h = r.h - 2 }, @max(0, base.rad - 1), p.corners.intersect(.left), solid);
-            ctx.fillRound(right.inset(1), @max(0, base.rad - 1), p.corners.intersect(.right), shown);
-            base.inner = false;
-            base.draw(ctx, colors);
+            const half_x = @floor(w / 2);
+            // Inside the outline, where Blender starts the checkerboard.
+            const right: Rect = (Rect{ .x = half_x, .y = 0, .w = w - half_x, .h = h }).inset(1);
+            ctx.checker(right, 0, .none, 4);
+            ctx.fillRect(.{ .w = half_x, .h = h }, toColor(.{ self.color[0], self.color[1], self.color[2] }, 1));
+            ctx.fillRect(right, shown);
         } else {
-            base.drawEx(ctx, colors, shown);
-        }
-        if ((self.core.hover or self.open) and !self.core.disabled) {
-            ctx.strokeRound(r.inset(0.5), base.rad, p.corners, state.theme.text.opacity(0.35), 1);
+            ctx.fillRect(r, shown);
         }
     }
 
@@ -526,13 +565,26 @@ const Swatch = struct {
 
 /// A colour shown in a button.  Clicking it opens the picker.
 pub fn colorSwatch(txn: siv.Txn, parent: siv.Node, opts: SwatchOptions) siv.Node {
-    const self = widget.leaf(Swatch, txn, parent, opts.label, 3 * theme.unit, Swatch.drawFn, .{}) orelse return .null;
+    const self = face.leaf(Swatch, txn, parent, opts.label, 3 * theme.unit, .{ .stack = true }) orelse return .null;
     self.color = opts.color;
     self.alpha = opts.alpha;
     self.kind = opts.kind;
     self.core.disabled = opts.disabled;
-    widget.semantics(txn, &self.core, .button, .{ .flags = .{ .focusable = true } });
+    self.fill = siv.canvas(txn, self.face.base, .{ .user_data = self, .draw = Swatch.drawFill });
+    siv.setDefaultLayout(txn, self.fill, .{
+        .inset_start = 0,
+        .inset_end = 0,
+        .inset_top = 0,
+        .inset_bottom = 0,
+        .flags = .{ .inset_start = true, .inset_end = true, .inset_top = true, .inset_bottom = true },
+    });
+    siv.setSemantics(txn, self.fill, .{ .role = .none });
+    siv.setVisual(txn, self.fill, .{ .flags = .{ .no_hit_test = true } });
+    self.outline = face.plate(txn, self.face.base, .{});
+    self.ring = face.plate(txn, self.face.base, .{});
+    self.apply(txn);
     siv.onDefault(txn, self.core.node, .activate, Swatch.onActivate, null, self);
+    siv.setWidget(txn, self.core.node, .{ .user_data = self, .set_label = Swatch.setLabel, .set_disabled = Swatch.setDisabled });
     return self.core.node;
 }
 
@@ -547,7 +599,7 @@ pub fn colorOf(node: siv.Node) Rgba {
 pub fn setColor(txn: siv.Txn, node: siv.Node, color: Rgba) void {
     if (widget.get(Swatch, node)) |s| {
         s.color = color;
-        siv.invalidate(txn, node);
+        s.apply(txn);
     } else if (widget.get(Picker, node)) |p| {
         p.color = color;
         p.hsv.follow(p.rgb());

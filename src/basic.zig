@@ -19,8 +19,10 @@ const theme = @import("theme.zig");
 const state = @import("state.zig");
 const widget = @import("widget.zig");
 const icons = @import("icons.zig");
+const face = @import("face.zig");
 
 const Core = widget.Core;
+const Face = face.Face;
 const Rect = draw.Rect;
 const Ctx = draw.Ctx;
 
@@ -65,6 +67,7 @@ pub fn row(txn: siv.Txn, parent: siv.Node, opts: LayoutOptions) siv.Node {
 // Label
 
 pub const LabelOptions = struct {
+    label: []const u8 = "",
     alignment: draw.Align = .left,
     dim: bool = false,
     icon: icons.Icon = .none,
@@ -72,30 +75,60 @@ pub const LabelOptions = struct {
 
 const Label = struct {
     core: Core = .{},
+    face: Face = .{},
     opts: LabelOptions = .{},
+    icon: siv.Node = .null,
+    text: siv.Node = .null,
 
-    fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        const self = widget.cast(Label, user_data);
-        const ctx: Ctx = .{ .d = d };
+    fn minWidth(self: *const Label) f32 {
+        const icon_w: f32 = if (self.opts.icon != .none) theme.unit else 0;
+        return icon_w + state.textWidth(self.core.label) + theme.pad;
+    }
+
+    pub fn apply(self: *Label, txn: siv.Txn) void {
+        widget.semantics(txn, &self.core, .label, .{});
+        self.core.min_w = self.minWidth();
         var color = state.theme.text;
         if (self.opts.dim) color = color.opacity(0.6);
-        const m = 0.5 * theme.pad;
-        var r: Rect = .{ .x = m, .y = 0, .w = w - 2 * m, .h = @min(h, theme.unit) };
-        if (self.opts.icon != .none) {
-            ctx.icon(self.opts.icon, .{ .x = 0, .y = 0, .w = theme.unit, .h = r.h }, color);
-            r.x = theme.unit + 0.25 * theme.pad;
-            r.w = w - r.x - m;
-        }
-        ctx.text(r, self.core.label, color, self.opts.alignment);
+        // An icon sits centred in a unit at the start, the text a quarter
+        // pad after that unit.
+        const icon_pad = 0.5 * (theme.unit - theme.icon_size);
+        face.style(txn, &self.core, self.face, .{
+            .colors = state.theme.regular,
+            .fill = false,
+            .outline = false,
+            .padding = .{ .start = if (self.opts.icon != .none) icon_pad else 0.5 * theme.pad, .end = 0.5 * theme.pad },
+        });
+        face.setTextColor(txn, self.text, color, self.opts.alignment);
+        face.setIcon(txn, self.icon, self.opts.icon, color);
+    }
+
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(Label, user_data);
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        face.setText(txn, self.text, self.core.label);
+        self.apply(txn);
+    }
+
+    fn setIcon(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(Label, user_data);
+        self.opts.icon = icons.fromName(widget.argText(ptr, len)) orelse return siv.txnFail(txn, .error_invalid_argument);
+        self.apply(txn);
     }
 };
 
-pub fn label(txn: siv.Txn, parent: siv.Node, text: []const u8, opts: LabelOptions) siv.Node {
-    const icon_w: f32 = if (opts.icon != .none) theme.unit else 0;
-    const self = widget.leaf(Label, txn, parent, text, icon_w + state.textWidth(text) + theme.pad, Label.drawFn, .{ .interactive = false }) orelse return .null;
+pub fn label(txn: siv.Txn, parent: siv.Node, opts: LabelOptions) siv.Node {
+    const gap = 0.5 * (theme.unit - theme.icon_size) + 0.25 * theme.pad;
+    const self = face.leaf(Label, txn, parent, opts.label, 0, .{
+        .flex = .{ .axis = .row, .align_items = .center, .gap = gap },
+        .interactive = false,
+    }) orelse return .null;
     self.opts = opts;
     self.core.emboss = false;
-    widget.semantics(txn, &self.core, .label, .{});
+    self.icon = face.icon(txn, self.face.base);
+    self.text = face.textGrow(txn, self.face.base, opts.label);
+    siv.setWidget(txn, self.core.node, .{ .user_data = self, .set_label = Label.setLabel, .set_icon = Label.setIcon });
+    self.apply(txn);
     return self.core.node;
 }
 
@@ -103,6 +136,7 @@ pub fn label(txn: siv.Txn, parent: siv.Node, text: []const u8, opts: LabelOption
 // Button
 
 pub const ButtonOptions = struct {
+    label: []const u8 = "",
     /// Drawn pressed, as the active tool is.
     selected: bool = false,
     disabled: bool = false,
@@ -112,6 +146,9 @@ pub const ButtonOptions = struct {
     /// The dialog's default action, drawn highlighted.
     active_default: bool = false,
     icon: icons.Icon = .none,
+    /// Show the icon alone: the label is the accessible name and the
+    /// tooltip, as for siv's icon-only buttons.
+    icon_only: bool = false,
 };
 
 /// Width a widget with `text` and maybe an icon needs.
@@ -121,76 +158,114 @@ pub fn labelWidth(text: []const u8, icon: icons.Icon) f32 {
     return icon_w + state.textWidth(text) + 2 * theme.pad;
 }
 
-/// Draws the base of a button-like widget and returns the rect for its
-/// content.
-pub fn drawBut(ctx: Ctx, core: *const Core, w: f32, h: f32, colors: theme.WidgetColors, flags: draw.Flags) Rect {
-    const p = widget.placement(core);
-    const r = widget.baseRect(core, p, w, h);
-    var b: draw.Base = .init(r, colors.radius(), p.corners);
-    b.emboss = core.emboss and !p.joined_down;
-    if (flags.no_emboss) {
-        b.outline = false;
-        b.emboss = false;
-        if (!flags.hover and !flags.select) b.inner = false;
-    }
-    b.draw(ctx, colors);
-    return .{ .x = 0, .y = 0, .w = w, .h = core.height };
-}
+/// A button's icon and text, placed as Blender places them
+/// (`widget_draw_text_icon`).  Either can change (`siv.widgetSetLabel`,
+/// `siv.widgetSetIcon`).
+const Content = struct {
+    icon: siv.Node = .null,
+    text: siv.Node = .null,
+    which: icons.Icon = .none,
+    alignment: draw.Align = .center,
 
-/// Icon then text, centred or aligned in `r`.
-pub fn drawContent(ctx: Ctx, r: Rect, text: []const u8, icon: icons.Icon, color: draw.Color, alignment: draw.Align) void {
-    if (icon == .none) {
-        ctx.text(r.insetX(theme.pad), text, color, alignment);
-        return;
+    fn build(txn: siv.Txn, base: siv.Node, text: []const u8, icon: icons.Icon, alignment: draw.Align) Content {
+        return .{
+            .which = icon,
+            .alignment = alignment,
+            .icon = face.icon(txn, base),
+            .text = face.text(txn, base, text),
+        };
     }
-    if (text.len == 0) {
-        ctx.icon(icon, r, color);
-        return;
+
+    /// The room around the content in the base.
+    fn padding(self: *const Content, text_len: usize) siv.Edges {
+        if (self.which == .none) return .{ .start = theme.pad, .end = theme.pad };
+        if (text_len == 0) return .{};
+        return switch (self.alignment) {
+            .left => .{ .start = 0.25 * theme.pad, .end = 0.5 * theme.pad },
+            .center => .{ .start = 0.25 * theme.pad, .end = 0.25 * theme.pad },
+            .right => .{ .end = theme.pad },
+        };
     }
-    const tw = state.textWidth(text);
-    const gap = 0.25 * theme.pad;
-    const total = theme.icon_size + gap + tw;
-    const x = switch (alignment) {
-        .left => r.x + 0.25 * theme.pad,
-        .center => @max(r.x + 0.25 * theme.pad, r.x + @floor((r.w - total) / 2)),
-        .right => @max(r.x, r.x + r.w - total - theme.pad),
+
+    /// Lays the content out in `base` for `text` and colours it.
+    fn apply(self: *const Content, txn: siv.Txn, base: siv.Node, text: []const u8, c: draw.Color) void {
+        const justify: siv.Justify = if (self.which != .none and text.len == 0) .center else switch (self.alignment) {
+            .left => .start,
+            .center => .center,
+            .right => .end,
+        };
+        siv.setFlex(txn, base, .{ .axis = .row, .justify = justify, .align_items = .center, .gap = 0.25 * theme.pad });
+        // Text alone takes the row, so it aligns within the padding.
+        const alone: f32 = if (self.which == .none) 1 else 0;
+        siv.setDefaultLayout(txn, self.text, .{ .grow = alone, .shrink = 1 });
+        face.setTextColor(txn, self.text, c, self.alignment);
+        face.setIcon(txn, self.icon, self.which, c);
+    }
+};
+
+/// The look of a button-like widget (`drawBut`): without emboss it has no
+/// outline, emboss line or fill until it is hovered or selected.
+fn buttonLook(colors: theme.WidgetColors, emboss: bool, flags: draw.Flags, padding: siv.Edges) face.Look {
+    return .{
+        .colors = colors,
+        .fill = emboss or flags.hover or flags.select,
+        .outline = emboss,
+        .padding = padding,
     };
-    ctx.icon(icon, .{ .x = x, .y = r.y, .w = theme.icon_size, .h = r.h }, color);
-    const tx = x + theme.icon_size + gap;
-    ctx.text(.{ .x = tx, .y = r.y, .w = @max(0, r.x + r.w - tx - 0.5 * theme.pad), .h = r.h }, text, color, .left);
 }
 
 const Button = struct {
     core: Core = .{},
+    face: Face = .{},
     opts: ButtonOptions = .{},
+    content: Content = .{},
 
-    fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        const self = widget.cast(Button, user_data);
-        const ctx: Ctx = .{ .d = d };
+    /// The text shown: none for an icon-only button.
+    fn shown(self: *const Button) []const u8 {
+        return if (self.opts.icon_only and self.content.which != .none) "" else self.core.label;
+    }
+
+    pub fn apply(self: *Button, txn: siv.Txn) void {
+        widget.semantics(txn, &self.core, .button, .{ .flags = .{ .focusable = true } });
+        const text = self.shown();
+        face.setText(txn, self.content.text, text);
+        if (text.len == 0 and self.core.label.len > 0) siv.setTooltip(txn, self.core.node, self.core.label);
+        self.core.min_w = labelWidth(text, self.content.which);
         var flags = self.core.flags();
         flags.select = self.opts.selected or self.core.pressed;
         flags.active_default = self.opts.active_default;
-        flags.no_emboss = !self.opts.emboss;
         const colors = draw.widgetState(state.theme.tool, flags);
-        const r = drawBut(ctx, &self.core, w, h, colors, flags);
-        drawContent(ctx, r, self.core.label, self.opts.icon, colors.text, self.opts.alignment);
+        face.style(txn, &self.core, self.face, buttonLook(colors, self.opts.emboss, flags, self.content.padding(text.len)));
+        self.content.apply(txn, self.face.base, text, colors.text);
     }
 
-    fn setDisabled(user_data: ?*anyopaque, txn: siv.Txn, node: siv.Node, value: bool) callconv(.c) void {
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(Button, user_data);
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        self.apply(txn);
+    }
+
+    fn setIcon(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(Button, user_data);
+        self.content.which = icons.fromName(widget.argText(ptr, len)) orelse return siv.txnFail(txn, .error_invalid_argument);
+        self.apply(txn);
+    }
+
+    fn setDisabled(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, value: bool) callconv(.c) void {
         const self = widget.cast(Button, user_data);
         self.core.disabled = value;
-        widget.semantics(txn, &self.core, .button, .{ .flags = .{ .focusable = true } });
-        siv.invalidate(txn, node);
+        self.apply(txn);
     }
 };
 
 /// A push button.  Reports `activate`.
-pub fn button(txn: siv.Txn, parent: siv.Node, text: []const u8, opts: ButtonOptions) siv.Node {
-    const self = widget.leaf(Button, txn, parent, text, labelWidth(text, opts.icon), Button.drawFn, .{}) orelse return .null;
+pub fn button(txn: siv.Txn, parent: siv.Node, opts: ButtonOptions) siv.Node {
+    const self = face.leaf(Button, txn, parent, opts.label, 0, .{}) orelse return .null;
     self.opts = opts;
     self.core.disabled = opts.disabled;
-    widget.semantics(txn, &self.core, .button, .{ .flags = .{ .focusable = true } });
-    siv.setWidget(txn, self.core.node, .{ .user_data = self, .set_disabled = Button.setDisabled });
+    self.content = .build(txn, self.face.base, opts.label, opts.icon, opts.alignment);
+    siv.setWidget(txn, self.core.node, .{ .user_data = self, .set_label = Button.setLabel, .set_icon = Button.setIcon, .set_disabled = Button.setDisabled });
+    self.apply(txn);
     return self.core.node;
 }
 
@@ -198,9 +273,11 @@ pub fn button(txn: siv.Txn, parent: siv.Node, text: []const u8, opts: ButtonOpti
 // Toggle and checkbox
 
 pub const ToggleOptions = struct {
+    label: []const u8 = "",
     value: bool = false,
     disabled: bool = false,
     alignment: draw.Align = .center,
+    /// Toggle only.
     icon: icons.Icon = .none,
     /// Checkbox only: neither on nor off.
     indeterminate: bool = false,
@@ -208,51 +285,79 @@ pub const ToggleOptions = struct {
 
 const Toggle = struct {
     core: Core = .{},
+    face: Face = .{},
     opts: ToggleOptions = .{},
     value: bool = false,
     checkbox: bool = false,
+    content: Content = .{},
+    /// Checkbox: the square and the mark drawn in it.
+    square: siv.Node = .null,
+    mark: siv.Node = .null,
 
-    fn apply(self: *Toggle, txn: siv.Txn) void {
+    /// The checkbox square's side (`widget_optionbut`).
+    fn squareSide(self: *const Toggle) f32 {
+        return self.core.height - 2 * squareInset(self.core.height);
+    }
+
+    fn squareInset(height: f32) f32 {
+        return @floor((height - 2) / 6);
+    }
+
+    fn checkColors(self: *const Toggle) theme.WidgetColors {
+        var flags = self.core.flags();
+        flags.select = self.value and !self.opts.indeterminate;
+        flags.indeterminate = self.opts.indeterminate;
+        var colors = draw.widgetState(state.theme.option, flags);
+        if (flags.indeterminate) colors.inner = draw.blend4(colors.inner, colors.inner_sel, 0.75);
+        return colors;
+    }
+
+    pub fn apply(self: *Toggle, txn: siv.Txn) void {
         const checked: siv.Toggle = if (self.opts.indeterminate) .mixed else if (self.value) .on else .off;
         if (self.checkbox) {
             widget.semantics(txn, &self.core, .checkbox, .{ .checked = checked, .flags = .{ .focusable = true } });
         } else {
             widget.semantics(txn, &self.core, .toggle_button, .{ .pressed = checked, .flags = .{ .focusable = true } });
         }
-        siv.invalidate(txn, self.core.node);
-    }
-
-    fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        const self = widget.cast(Toggle, user_data);
-        const ctx: Ctx = .{ .d = d };
         const t = &state.theme;
-        var flags = self.core.flags();
         if (!self.checkbox) {
+            self.core.min_w = labelWidth(self.core.label, self.content.which);
+            var flags = self.core.flags();
             flags.select = self.value;
             const colors = draw.widgetState(t.toggle, flags);
-            const r = drawBut(ctx, &self.core, w, h, colors, flags);
-            drawContent(ctx, r, self.core.label, self.opts.icon, colors.text, self.opts.alignment);
+            face.style(txn, &self.core, self.face, buttonLook(colors, true, flags, self.content.padding(self.core.label.len)));
+            self.content.apply(txn, self.face.base, self.core.label, colors.text);
             return;
         }
-        // The checkbox square (`widget_optionbut`).
-        flags.select = self.value and !self.opts.indeterminate;
-        flags.indeterminate = self.opts.indeterminate;
-        var colors = draw.widgetState(t.option, flags);
-        const height = self.core.height;
-        const delta = @floor((height - 2) / 6);
-        const sq: Rect = .{ .x = 0, .y = delta, .w = height - 2 * delta, .h = height - 2 * delta };
-        if (flags.indeterminate) colors.inner = draw.blend4(colors.inner, colors.inner_sel, 0.75);
-        const b: draw.Base = .init(sq, colors.roundness * sq.h, .all);
-        b.draw(ctx, colors);
-        if (flags.indeterminate) {
-            ctx.dash(sq, colors.item);
-        } else if (flags.select) {
-            ctx.checkmark(sq, colors.item);
-        }
-        const tx = sq.x + sq.w + @floor(delta * 0.9) + 0.25 * theme.pad;
+        self.core.min_w = theme.unit + state.textWidth(self.core.label) + theme.pad;
+        face.style(txn, &self.core, self.face, .{ .colors = t.regular, .fill = false, .outline = false });
+        const colors = self.checkColors();
+        const side = self.squareSide();
+        const rad = @min(colors.roundness * side, 0.5 * side);
+        siv.setVisual(txn, self.square, .{
+            .background = colors.inner.toSiv(),
+            .border_color = colors.outline.toSiv(),
+            .border_width = if (colors.outline.a != 0) 1 else 0,
+            .radius = draw.Corners.all.visual(rad),
+            .shadows = face.embossLine(colors.outline.a != 0),
+        });
+        siv.invalidate(txn, self.mark);
         var text_color = t.text;
         if (self.core.disabled) text_color = text_color.opacity(0.5);
-        ctx.text(.{ .x = tx, .y = 0, .w = w - tx, .h = height }, self.core.label, text_color, .left);
+        face.setTextColor(txn, self.content.text, text_color, .left);
+    }
+
+    /// The checkmark, or the dash of an indeterminate checkbox.
+    fn drawMark(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
+        const self = widget.cast(Toggle, user_data);
+        const ctx: Ctx = .{ .d = d };
+        const colors = self.checkColors();
+        const sq: Rect = .{ .w = w, .h = h };
+        if (self.opts.indeterminate) {
+            ctx.dash(sq, colors.item);
+        } else if (self.value) {
+            ctx.checkmark(sq, colors.item);
+        }
     }
 
     fn onActivate(user_data: ?*anyopaque, node: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
@@ -278,44 +383,85 @@ const Toggle = struct {
         return if (widget.cast(Toggle, user_data).value) 1 else 0;
     }
 
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(Toggle, user_data);
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        face.setText(txn, self.content.text, self.core.label);
+        self.apply(txn);
+    }
+
+    /// A toggle's icon; a checkbox has none.
+    fn setIcon(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(Toggle, user_data);
+        if (self.checkbox) return siv.txnFail(txn, .error_unsupported);
+        self.content.which = icons.fromName(widget.argText(ptr, len)) orelse return siv.txnFail(txn, .error_invalid_argument);
+        self.apply(txn);
+    }
+
     fn setDisabled(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, value: bool) callconv(.c) void {
         const self = widget.cast(Toggle, user_data);
         self.core.disabled = value;
         self.apply(txn);
     }
 
-    fn build(txn: siv.Txn, parent: siv.Node, text: []const u8, opts: ToggleOptions, checkbox_look: bool) siv.Node {
-        const min_w = if (checkbox_look) theme.unit + state.textWidth(text) + theme.pad else labelWidth(text, opts.icon);
-        const self = widget.leaf(Toggle, txn, parent, text, min_w, drawFn, .{}) orelse return .null;
+    fn build(txn: siv.Txn, parent: siv.Node, opts: ToggleOptions, checkbox_look: bool) siv.Node {
+        const inset = squareInset(theme.unit);
+        // The text starts a little after the square (`widget_optionbut`).
+        const check_flex: siv.FlexDesc.Options = .{ .axis = .row, .align_items = .center, .gap = @floor(inset * 0.9) + 0.25 * theme.pad };
+        const self = face.leaf(Toggle, txn, parent, opts.label, 0, .{ .flex = check_flex }) orelse return .null;
         self.opts = opts;
         self.value = opts.value;
         self.checkbox = checkbox_look;
         self.core.disabled = opts.disabled;
         self.core.emboss = !checkbox_look;
+        if (checkbox_look) {
+            const side = self.squareSide();
+            self.square = siv.box(txn, self.face.base);
+            siv.setDefaultLayout(txn, self.square, .{
+                .width = .{ .unit = .px, .value = side },
+                .height = .{ .unit = .px, .value = side },
+                .flags = .{ .no_shrink = true },
+            });
+            siv.setSemantics(txn, self.square, .{ .role = .none });
+            self.mark = face.glyph(txn, self.square, side, side, drawMark, self);
+            self.content = .{ .text = face.textGrow(txn, self.face.base, opts.label), .alignment = .left };
+        } else {
+            self.content = .build(txn, self.face.base, opts.label, opts.icon, opts.alignment);
+        }
         siv.onDefault(txn, self.core.node, .activate, onActivate, null, self);
-        siv.setWidget(txn, self.core.node, .{ .user_data = self, .set_value = setValue, .get_value = getValue, .set_disabled = setDisabled });
+        siv.setWidget(txn, self.core.node, .{
+            .user_data = self,
+            .set_label = setLabel,
+            .set_icon = setIcon,
+            .set_value = setValue,
+            .get_value = getValue,
+            .set_disabled = setDisabled,
+        });
         self.apply(txn);
         return self.core.node;
     }
 };
 
 /// A button that stays pressed.  Reports `change` with value 1 or 0.
-pub fn toggle(txn: siv.Txn, parent: siv.Node, text: []const u8, opts: ToggleOptions) siv.Node {
-    return Toggle.build(txn, parent, text, opts, false);
+pub fn toggle(txn: siv.Txn, parent: siv.Node, opts: ToggleOptions) siv.Node {
+    return Toggle.build(txn, parent, opts, false);
 }
 
 /// A checkbox with its label.  Reports `change` with value 1 or 0.
-pub fn checkbox(txn: siv.Txn, parent: siv.Node, text: []const u8, opts: ToggleOptions) siv.Node {
-    return Toggle.build(txn, parent, text, opts, true);
+pub fn checkbox(txn: siv.Txn, parent: siv.Node, opts: ToggleOptions) siv.Node {
+    return Toggle.build(txn, parent, opts, true);
 }
 
 // ---------------------------------------------------------------------------
 // Radio row (Blender's expanded enum)
 
 pub const EnumOptions = struct {
+    /// The options shown.  Borrowed for the build only.
+    options: []const []const u8,
     selected: u32 = 0,
     disabled: bool = false,
     axis: siv.Axis = .row,
+    /// The accessible name of the group.
     label: []const u8 = "",
 };
 
@@ -336,21 +482,10 @@ const EnumRow = struct {
     /// Restyles every item for the selection.  Only the selected item is
     /// focusable, so the row is one Tab stop.
     fn apply(self: *EnumRow, txn: siv.Txn) void {
+        siv.setSemantics(txn, self.core.node, .{ .role = .group, .label = self.core.label, .flags = .{ .disabled = self.disabled } });
         var n = siv.nodeGetRelated(self.core.node, .first_child);
-        var i: u32 = 0;
-        while (n != .null) : (i += 1) {
-            if (widget.get(RadioItem, n)) |item| {
-                item.core.disabled = self.disabled or item.off;
-                const on = i == self.selected;
-                widget.semantics(txn, &item.core, .radio, .{
-                    .checked = if (on) .on else .off,
-                    .position = i + 1,
-                    .set_size = self.count,
-                    .flags = .{ .focusable = on },
-                });
-                siv.invalidate(txn, n);
-            }
-            n = siv.nodeGetRelated(n, .next);
+        while (n != .null) : (n = siv.nodeGetRelated(n, .next)) {
+            if (widget.get(RadioItem, n)) |item| item.apply(txn);
         }
     }
 
@@ -400,6 +535,26 @@ const EnumRow = struct {
         return @floatFromInt(widget.cast(EnumRow, user_data).selected);
     }
 
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(EnumRow, user_data);
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        self.apply(txn);
+    }
+
+    fn setDisabled(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, value: bool) callconv(.c) void {
+        const self = widget.cast(EnumRow, user_data);
+        self.disabled = value;
+        self.apply(txn);
+    }
+
+    /// `.item`: the option at `index`, which `siv.widgetSetDisabled` greys
+    /// out alone (it cannot be chosen, and the arrow keys step over it).
+    fn getPart(user_data: ?*anyopaque, _: siv.Node, part: siv.WidgetPart, index: u32) callconv(.c) siv.Node {
+        const self = widget.cast(EnumRow, user_data);
+        if (part != .item or index >= self.count) return .null;
+        return self.itemAt(index);
+    }
+
     fn focusNode(user_data: ?*anyopaque, _: siv.Node) callconv(.c) siv.Node {
         const self = widget.cast(EnumRow, user_data);
         return self.itemAt(self.selected);
@@ -408,29 +563,45 @@ const EnumRow = struct {
 
 const RadioItem = struct {
     core: Core = .{},
+    face: Face = .{},
     index: u32 = 0,
     /// Disabled on its own, through `siv.widgetSetDisabled` on the item.
     off: bool = false,
-
-    fn setDisabled(user_data: ?*anyopaque, txn: siv.Txn, node: siv.Node, value: bool) callconv(.c) void {
-        const self = widget.cast(RadioItem, user_data);
-        self.off = value;
-        if (group(node)) |g| g.apply(txn);
-    }
+    text: siv.Node = .null,
 
     fn group(node: siv.Node) ?*EnumRow {
         return widget.get(EnumRow, siv.nodeGetRelated(node, .parent));
     }
 
-    fn drawFn(user_data: ?*anyopaque, node: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        const self = widget.cast(RadioItem, user_data);
-        const g = group(node) orelse return;
-        const ctx: Ctx = .{ .d = d };
+    pub fn apply(self: *RadioItem, txn: siv.Txn) void {
+        const g = group(self.core.node) orelse return;
+        self.core.disabled = g.disabled or self.off;
+        self.core.min_w = labelWidth(self.core.label, .none);
+        const on = g.selected == self.index;
+        widget.semantics(txn, &self.core, .radio, .{
+            .checked = if (on) .on else .off,
+            .position = self.index + 1,
+            .set_size = g.count,
+            .flags = .{ .focusable = on },
+        });
         var flags = self.core.flags();
-        flags.select = g.selected == self.index;
+        flags.select = on;
         const colors = draw.widgetState(state.theme.radio, flags);
-        const r = drawBut(ctx, &self.core, w, h, colors, flags);
-        ctx.text(r.insetX(theme.pad), self.core.label, colors.text, .center);
+        face.style(txn, &self.core, self.face, .{ .colors = colors, .padding = .{ .start = theme.pad, .end = theme.pad } });
+        face.setTextColor(txn, self.text, colors.text, .center);
+    }
+
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(RadioItem, user_data);
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        face.setText(txn, self.text, self.core.label);
+        self.apply(txn);
+    }
+
+    fn setDisabled(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, value: bool) callconv(.c) void {
+        const self = widget.cast(RadioItem, user_data);
+        self.off = value;
+        self.apply(txn);
     }
 
     // Blender chooses on press, not on release.
@@ -451,9 +622,10 @@ const RadioItem = struct {
 };
 
 /// One of a few options, drawn joined.  Reports `change` on the returned
-/// node with the option's index.  `enumItem` gives an option's node, to disable it alone.
-pub fn enumRow(txn: siv.Txn, parent: siv.Node, options: []const []const u8, opts: EnumOptions) siv.Node {
-    if (options.len == 0 or opts.selected >= options.len) {
+/// node with the option's index.  `siv.widgetGetPart` with `.item` gives an
+/// option's node, to disable it alone.
+pub fn enumRow(txn: siv.Txn, parent: siv.Node, opts: EnumOptions) siv.Node {
+    if (opts.options.len == 0 or opts.selected >= opts.options.len) {
         siv.txnFail(txn, .error_invalid_argument);
         return .null;
     }
@@ -461,28 +633,28 @@ pub fn enumRow(txn: siv.Txn, parent: siv.Node, options: []const []const u8, opts
     if (root == .null) return .null;
     const self = widget.create(EnumRow, txn, root, opts.label) orelse return .null;
     self.selected = opts.selected;
-    self.count = @intCast(options.len);
+    self.count = @intCast(opts.options.len);
     self.disabled = opts.disabled;
-    siv.setSemantics(txn, root, .{ .role = .group, .label = opts.label });
     siv.onDefault(txn, root, .key, EnumRow.onKey, null, self);
-    siv.setWidget(txn, root, .{ .user_data = self, .set_value = EnumRow.setValue, .get_value = EnumRow.getValue, .focus = EnumRow.focusNode });
-    for (options, 0..) |text, i| {
-        const item = widget.leaf(RadioItem, txn, root, text, labelWidth(text, .none), RadioItem.drawFn, .{}) orelse return .null;
+    siv.setWidget(txn, root, .{
+        .user_data = self,
+        .set_label = EnumRow.setLabel,
+        .set_disabled = EnumRow.setDisabled,
+        .set_value = EnumRow.setValue,
+        .get_value = EnumRow.getValue,
+        .get_part = EnumRow.getPart,
+        .focus = EnumRow.focusNode,
+    });
+    for (opts.options, 0..) |text, i| {
+        const item = face.leaf(RadioItem, txn, root, text, 0, .{ .interactive = false }) orelse return .null;
         item.index = @intCast(i);
+        item.text = face.textGrow(txn, item.face.base, text);
         siv.onDefault(txn, item.core.node, .pointer, RadioItem.onPointer, null, item);
         siv.onDefault(txn, item.core.node, .activate, RadioItem.onActivate, null, item);
-        siv.setWidget(txn, item.core.node, .{ .user_data = item, .set_disabled = RadioItem.setDisabled });
+        siv.setWidget(txn, item.core.node, .{ .user_data = item, .set_label = RadioItem.setLabel, .set_disabled = RadioItem.setDisabled });
     }
     self.apply(txn);
     return root;
-}
-
-/// The node of an `enumRow`'s option at `index`, or null. `siv.widgetSetDisabled` on it greys
-/// out that option alone: it cannot be chosen, and the arrow keys step over it.
-pub fn enumItem(enum_row: siv.Node, index: u32) siv.Node {
-    const self = widget.get(EnumRow, enum_row) orelse return .null;
-    if (index >= self.count) return .null;
-    return self.itemAt(index);
 }
 
 /// "some_name" as "Some Name", for showing an enum's tags.
@@ -526,34 +698,26 @@ pub const SeparatorOptions = struct {
     axis: siv.Axis = .row,
 };
 
-const Separator = struct {
-    core: Core = .{},
-    opts: SeparatorOptions = .{},
-
-    fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        const self = widget.cast(Separator, user_data);
-        if (!self.opts.line) return;
-        const ctx: Ctx = .{ .d = d };
-        const color = state.theme.text.opacity(0.15);
-        switch (self.opts.axis) {
-            .row => ctx.fillRect(.{ .x = 0, .y = @round(h / 2), .w = w, .h = 1 }, color),
-            else => ctx.fillRect(.{ .x = @round(w / 2), .y = 0, .w = 1, .h = h }, color),
-        }
-    }
-};
-
 /// A gap between groups of widgets, with a line through it if asked.
 /// `axis` is the direction of the line.
 pub fn separator(txn: siv.Txn, parent: siv.Node, opts: SeparatorOptions) siv.Node {
     const gap = 0.3 * theme.unit;
-    const node = siv.canvas(txn, parent, .{});
+    const node = siv.stack(txn, parent, .{});
     if (node == .null) return node;
-    const self = widget.create(Separator, txn, node, "") orelse return .null;
-    self.opts = opts;
-    siv.setCanvas(txn, node, .{ .user_data = self, .draw = Separator.drawFn });
     switch (opts.axis) {
         .row => siv.setDefaultLayout(txn, node, .{ .height = .{ .unit = .px, .value = gap }, .min_width = 1, .flags = .{ .no_shrink = true } }),
         else => siv.setDefaultLayout(txn, node, .{ .width = .{ .unit = .px, .value = gap }, .min_height = 1, .align_y = .stretch }),
+    }
+    if (opts.line) {
+        // One pixel through the middle, in siv's separator colour, which
+        // `setTheme` sets to Blender's.
+        const before = @round(gap / 2);
+        const after = gap - before - 1;
+        const line = face.plate(txn, node, switch (opts.axis) {
+            .row => .{ .inset_top = before, .inset_bottom = after },
+            else => .{ .inset_start = before, .inset_end = after },
+        });
+        siv.setVisual(txn, line, .{ .background_token = .separator, .flags = .{ .no_hit_test = true } });
     }
     siv.setSemantics(txn, node, .{ .role = .separator });
     return node;
@@ -573,32 +737,30 @@ pub const ProgressOptions = struct {
 
 const Progress = struct {
     core: Core = .{},
+    face: Face = .{},
     fraction: f32 = 0,
-    text: []const u8 = "",
+    bar: siv.Node = .null,
+    text: siv.Node = .null,
 
-    fn apply(self: *Progress, txn: siv.Txn) void {
+    pub fn apply(self: *Progress, txn: siv.Txn) void {
         widget.semantics(txn, &self.core, .progress_bar, .{ .value_max = 1, .value_now = self.fraction, .flags = .{ .has_value = true } });
-        siv.invalidate(txn, self.core.node);
-    }
-
-    fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        const self = widget.cast(Progress, user_data);
-        const ctx: Ctx = .{ .d = d };
         const colors = state.theme.progress;
+        face.style(txn, &self.core, self.face, .{ .colors = colors });
+        // The bar is a widget base of its own over the back, as wide as
+        // the fraction and never narrower than its corners.
         const p = widget.placement(&self.core);
-        const r = widget.baseRect(&self.core, p, w, h);
-        const rad = colors.radius();
-        var back: draw.Base = .init(r, rad, p.corners);
-        back.emboss = !p.joined_down;
-        back.draw(ctx, colors);
-        var bar_r = r;
-        bar_r.w = @max(std.math.clamp(self.fraction, 0, 1) * r.w, rad);
         var bar_colors = colors;
         bar_colors.inner = .{ .r = colors.item.r, .g = colors.item.g, .b = colors.item.b, .a = colors.inner.a };
-        var bar: draw.Base = .init(bar_r, rad, p.corners);
-        bar.emboss = false;
-        bar.draw(ctx, bar_colors);
-        ctx.text(r.insetX(theme.pad), self.text, colors.text, .center);
+        siv.setVisual(txn, self.bar, face.visual(&self.core, p, .{ .colors = bar_colors, .emboss = false }));
+        siv.setDefaultLayout(txn, self.bar, .{
+            .width = .{ .unit = .fraction, .value = std.math.clamp(self.fraction, 0, 1) },
+            .min_width = colors.radius(),
+            .inset_start = 0,
+            .inset_top = 0,
+            .inset_bottom = 0,
+            .flags = .{ .inset_start = true, .inset_top = true, .inset_bottom = true },
+        });
+        face.setTextColor(txn, self.text, colors.text, .center);
     }
 
     fn setValue(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, value: f64) callconv(.c) void {
@@ -610,18 +772,24 @@ const Progress = struct {
     fn getValue(user_data: ?*anyopaque, _: siv.Node) callconv(.c) f64 {
         return widget.cast(Progress, user_data).fraction;
     }
+
+    /// What it measures, for assistive technology.
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(Progress, user_data);
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        self.apply(txn);
+    }
 };
 
 /// A progress bar.  Update it with `siv.widgetSetValue`.
 pub fn progress(txn: siv.Txn, parent: siv.Node, opts: ProgressOptions) siv.Node {
-    // The accessible name and the shown text live after the state.
-    var buf: [256]u8 = undefined;
-    const both = std.fmt.bufPrint(&buf, "{s}{s}", .{ opts.label, opts.text }) catch return .null;
-    const self = widget.leaf(Progress, txn, parent, both, 4 * theme.unit, Progress.drawFn, .{ .interactive = false }) orelse return .null;
-    self.text = self.core.label[opts.label.len..];
-    self.core.label = self.core.label[0..opts.label.len];
+    const self = face.leaf(Progress, txn, parent, opts.label, 4 * theme.unit, .{ .interactive = false, .stack = true }) orelse return .null;
     self.fraction = std.math.clamp(opts.fraction, 0, 1);
-    siv.setWidget(txn, self.core.node, .{ .user_data = self, .set_value = Progress.setValue, .get_value = Progress.getValue });
+    self.bar = siv.box(txn, self.face.base);
+    siv.setSemantics(txn, self.bar, .{ .role = .none });
+    self.text = face.text(txn, self.face.base, opts.text);
+    siv.setDefaultLayout(txn, self.text, .{ .padding = .{ .start = theme.pad, .end = theme.pad }, .align_y = .center });
+    siv.setWidget(txn, self.core.node, .{ .user_data = self, .set_label = Progress.setLabel, .set_value = Progress.setValue, .get_value = Progress.getValue });
     self.apply(txn);
     return self.core.node;
 }

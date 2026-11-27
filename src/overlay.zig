@@ -15,8 +15,10 @@ const widget = @import("widget.zig");
 const icons = @import("icons.zig");
 const search = @import("search.zig");
 const text_mod = @import("text.zig");
+const face = @import("face.zig");
 
 const Core = widget.Core;
+const Face = face.Face;
 const Rect = draw.Rect;
 const Point = draw.Point;
 const Ctx = draw.Ctx;
@@ -60,10 +62,15 @@ const MenuSearch = struct {
         self.found_len = @intCast(@min(ranked.len, self.max_rows));
         for (0..self.found_len) |row| {
             const item = self.items[self.found[row].index];
-            const r = widget.leaf(SearchRow, txn, self.rows, item, state.textWidth(item) + 2 * theme.pad, SearchRow.drawFn, .{ .interactive = false }) orelse return;
+            const r = face.leaf(SearchRow, txn, self.rows, item, state.textWidth(item) + 2 * theme.pad, .{ .interactive = false }) orelse return;
             r.owner = self;
             r.row = @intCast(row);
             r.core.emboss = false;
+            // The path before the last arrow, dimmed, then the item.
+            const cut = if (std.mem.lastIndexOf(u8, item, search.arrow)) |at| @min(item.len, at + search.arrow.len + 1) else 0;
+            r.path = face.text(txn, r.face.base, item[0..cut]);
+            r.name = face.textGrow(txn, r.face.base, item[cut..]);
+            r.apply(txn);
             widget.semantics(txn, &r.core, .menu_item, .{});
             siv.onDefault(txn, r.core.node, .pointer, SearchRow.onPointer, null, r);
             siv.onDefault(txn, r.core.node, .activate, SearchRow.onActivate, null, r);
@@ -75,7 +82,9 @@ const MenuSearch = struct {
         self.hot = row;
         const txn = siv.txnBegin(window) catch return;
         var n = siv.nodeGetRelated(self.rows, .first_child);
-        while (n != .null) : (n = siv.nodeGetRelated(n, .next)) siv.invalidate(txn, n);
+        while (n != .null) : (n = siv.nodeGetRelated(n, .next)) {
+            if (widget.get(SearchRow, n)) |r| r.apply(txn);
+        }
         siv.txnCommit(txn) catch {};
     }
 
@@ -115,23 +124,17 @@ const MenuSearch = struct {
 
 const SearchRow = struct {
     core: Core = .{},
+    face: Face = .{},
     owner: *MenuSearch = undefined,
     row: u32 = 0,
+    path: siv.Node = .null,
+    name: siv.Node = .null,
 
-    fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        const self = widget.cast(SearchRow, user_data);
-        const ctx: Ctx = .{ .d = d };
+    pub fn apply(self: *SearchRow, txn: siv.Txn) void {
         const colors = draw.menuItemState(state.theme.menu_item, .{ .select = self.row == self.owner.hot });
-        var base: draw.Base = .init(.{ .x = 0, .y = 0, .w = w, .h = h }, colors.radius(), .all);
-        base.emboss = false;
-        base.draw(ctx, colors);
-        // The path before the last arrow is dimmed.
-        const item = self.core.label;
-        const cut = if (std.mem.lastIndexOf(u8, item, search.arrow)) |p| @min(item.len, p + search.arrow.len + 1) else 0;
-        const tr: Rect = .{ .x = theme.pad, .y = 0, .w = w - 2 * theme.pad, .h = h };
-        const path_w = if (cut > 0) state.textWidth(item[0..cut]) else 0;
-        if (cut > 0) ctx.text(tr, item[0..cut], colors.text.opacity(0.55), .left);
-        ctx.text(.{ .x = tr.x + path_w, .y = 0, .w = @max(0, tr.w - path_w), .h = h }, item[cut..], colors.text, .left);
+        face.style(txn, &self.core, self.face, .{ .colors = colors, .corners = .all, .padding = .{ .start = theme.pad, .end = theme.pad } });
+        face.setTextColor(txn, self.path, colors.text.opacity(0.55), .left);
+        face.setTextColor(txn, self.name, colors.text, .left);
     }
 
     fn onPointer(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
@@ -219,7 +222,15 @@ const Pie = struct {
     owner: siv.Node = .null,
     center: Point = .{},
     pointer: Point = .{},
-    placed: bool = false,
+    /// The ring at the centre, which points at the pointer.
+    ring: siv.Node = .null,
+    title_box: siv.Node = .null,
+    title_text: siv.Node = .null,
+    boxes: [8]siv.Node = @splat(.null),
+    texts: [8]siv.Node = @splat(.null),
+    icon_nodes: [8]siv.Node = @splat(.null),
+
+    const disk_r: f32 = pie_threshold + 9;
 
     fn count(self: *const Pie) usize {
         return @min(8, self.items.len);
@@ -261,12 +272,18 @@ const Pie = struct {
         if (picked) |c| _ = siv.nodeEmit(owner, .{ .type = .select, .index = @intCast(c), .target = owner }) catch {};
     }
 
+    fn update(self: *Pie, window: siv.Window) void {
+        const txn = siv.txnBegin(window) catch return;
+        self.apply(txn);
+        siv.txnCommit(txn) catch {};
+    }
+
     fn onPointer(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
         const self = widget.cast(Pie, user_data);
         switch (e.phase) {
             .move, .enter => {
                 self.pointer = .{ .x = e.x, .y = e.y };
-                self.core.redraw(e.window);
+                self.update(e.window);
             },
             .down => {
                 self.pointer = .{ .x = e.x, .y = e.y };
@@ -291,11 +308,35 @@ const Pie = struct {
         return .handled;
     }
 
+    fn onSettings(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+        if (e.flags.theme_changed) widget.cast(Pie, user_data).update(e.window);
+        return .pass;
+    }
+
     fn disk(d: siv.Draw, c: Point, start: f32, angle: f32, r_in: f32, r_out: f32, color: draw.Color) void {
         // Angles here grow counter-clockwise; siv's grow clockwise.
         const mid = (r_in + r_out) / 2;
         siv.drawArc(d, c.x, c.y, mid, -start, -(start + angle));
         siv.drawStroke(d, .{ .width = r_out - r_in }, .{ .color = color.toSiv() });
+    }
+
+    /// The ring around the centre, lit towards the pointer.
+    fn drawDisk(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
+        const self = widget.cast(Pie, user_data);
+        const ctx: Ctx = .{ .d = d };
+        const t = &state.theme;
+        const c: Point = .{ .x = w / 2, .y = h / 2 };
+        const r_in = pie_threshold;
+        const r_out = pie_threshold + 7;
+        disk(d, c, 0, 2 * std.math.pi, r_in, r_out, t.pie_menu.inner);
+        if (self.dir()) |dv| {
+            const m = self.mask();
+            const range: f32 = if (m & 0x55 != 0 and m & 0xAA != 0) std.math.pi / 4.0 else std.math.pi / 2.0;
+            const angle = std.math.atan2(dv[1], dv[0]);
+            disk(d, c, angle - range / 2, range, r_in, r_out, t.pie_menu.inner_sel);
+        }
+        ctx.ring(c, r_in, t.pie_menu.outline, 1);
+        ctx.ring(c, r_out, t.pie_menu.outline, 1);
     }
 
     fn itemRect(self: *const Pie, i: usize) Rect {
@@ -311,53 +352,31 @@ const Pie = struct {
         return .{ .x = @round(x), .y = @round(self.center.y - y_up - h), .w = @round(w), .h = h };
     }
 
-    fn shadow(ctx: Ctx, r: Rect, rad: f32) void {
-        const t = &state.theme;
-        const steps: usize = @intFromFloat(@max(1, t.menu_shadow_width));
-        const alpha = t.menu_shadow_fac / @as(f32, @floatFromInt(steps));
-        for (0..steps) |i| {
-            const grow: f32 = @floatFromInt(i + 1);
-            ctx.fillRound(.{ .x = r.x - grow, .y = r.y - grow + 2, .w = r.w + 2 * grow, .h = r.h + 2 * grow }, rad + grow, .all, draw.Color.black.opacity(alpha));
-        }
+    fn titleRect(self: *const Pie) Rect {
+        const tw = state.textWidth(self.title) + 2 * theme.pad;
+        const c = self.center;
+        return .{ .x = @round(c.x - tw / 2), .y = @round(c.y - (pie_threshold + 9) - theme.unit), .w = tw, .h = theme.unit };
     }
 
-    fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        const self = widget.cast(Pie, user_data);
-        const ctx: Ctx = .{ .d = d };
+    /// The shadow under the pie's boxes: Blender's menu shadow.
+    fn shadow() [1]siv.Shadow {
         const t = &state.theme;
-        if (!self.placed) {
-            // Keep the whole pie inside the window.
-            self.placed = true;
-            const mx = pie_radius + 6 * theme.unit;
-            const my = pie_radius + 2.5 * theme.unit;
-            self.center.x = @round(@max(mx, @min(w - mx, self.center.x)));
-            self.center.y = @round(@max(my, @min(h - my, self.center.y)));
-        }
-        const c = self.center;
-        const r_in = pie_threshold;
-        const r_out = pie_threshold + 7;
-        disk(d, c, 0, 2 * std.math.pi, r_in, r_out, t.pie_menu.inner);
-        if (self.dir()) |dv| {
-            const m = self.mask();
-            const range: f32 = if (m & 0x55 != 0 and m & 0xAA != 0) std.math.pi / 4.0 else std.math.pi / 2.0;
-            const angle = std.math.atan2(dv[1], dv[0]);
-            disk(d, c, angle - range / 2, range, r_in, r_out, t.pie_menu.inner_sel);
-        }
-        ctx.ring(c, r_in, t.pie_menu.outline, 1);
-        ctx.ring(c, r_out, t.pie_menu.outline, 1);
+        return .{.{ .offset_y = 2, .blur = t.menu_shadow_width, .color = draw.Color.black.opacity(t.menu_shadow_fac).toSiv() }};
+    }
 
-        if (self.title.len > 0) {
-            const tw = state.textWidth(self.title) + 2 * theme.pad;
-            const tr: Rect = .{ .x = @round(c.x - tw / 2), .y = @round(c.y - (pie_threshold + 9) - theme.unit), .w = tw, .h = theme.unit };
-            var base: draw.Base = .init(tr, t.menu_back.radius(), .all);
-            base.emboss = false;
-            shadow(ctx, tr, base.rad);
-            base.draw(ctx, t.menu_back);
-            ctx.text(tr, self.title, t.menu_back.text, .center);
+    fn apply(self: *Pie, txn: siv.Txn) void {
+        const t = &state.theme;
+        const shadows = shadow();
+        siv.invalidate(txn, self.ring);
+        if (self.title_box != .null) {
+            var v = face.baseVisual(t.menu_back, .all, false);
+            v.shadows = &shadows;
+            v.flags.no_hit_test = true;
+            siv.setVisual(txn, self.title_box, v);
+            face.setTextColor(txn, self.title_text, t.menu_back.text, .center);
         }
         const hot_item = self.hot();
         for (self.items[0..self.count()], 0..) |item, i| {
-            const r = self.itemRect(i);
             var wc = t.pie_menu;
             if (item.disabled) {
                 wc = draw.widgetState(wc, .{ .disabled = true });
@@ -365,19 +384,60 @@ const Pie = struct {
                 wc.text = .{ .r = wc.text_sel.r, .g = wc.text_sel.g, .b = wc.text_sel.b, .a = wc.text.a };
                 wc.inner = wc.item;
             }
-            var base: draw.Base = .init(r, wc.radius(), .all);
-            base.emboss = false;
-            shadow(ctx, r, base.rad);
-            base.draw(ctx, wc);
-            var tr = r;
-            if (item.icon != .none) {
-                const x0 = r.x + 0.3 * theme.unit;
-                ctx.icon(item.icon, .{ .x = x0 + 4, .y = r.y, .w = theme.icon_size, .h = r.h }, wc.text);
-                tr.x = x0 + theme.icon_size + 2;
-                tr.w = r.x + r.w - tr.x;
-            }
-            ctx.text(tr, item.label, wc.text, .center);
+            var v = face.baseVisual(wc, .all, false);
+            v.shadows = &shadows;
+            v.flags.no_hit_test = true;
+            siv.setVisual(txn, self.boxes[i], v);
+            face.setTextColor(txn, self.texts[i], wc.text, .center);
+            face.setIcon(txn, self.icon_nodes[i], item.icon, wc.text);
         }
+    }
+
+    /// A box of the pie at `r`, in the pie's coordinates.
+    fn box(txn: siv.Txn, root: siv.Node, r: Rect, flex: siv.FlexDesc.Options) siv.Node {
+        const node = siv.flex(txn, root, flex);
+        siv.setDefaultLayout(txn, node, .{
+            .width = .{ .unit = .px, .value = r.w },
+            .height = .{ .unit = .px, .value = r.h },
+            .inset_start = r.x,
+            .inset_top = r.y,
+            .flags = .{ .inset_start = true, .inset_top = true },
+        });
+        siv.setSemantics(txn, node, .{ .role = .none });
+        return node;
+    }
+
+    /// The disk, the title and the items, around `center`.
+    fn build(self: *Pie, txn: siv.Txn) void {
+        const root = self.core.node;
+        const c = self.center;
+        self.ring = face.glyph(txn, root, 2 * disk_r, 2 * disk_r, drawDisk, self);
+        siv.setDefaultLayout(txn, self.ring, .{
+            .width = .{ .unit = .px, .value = 2 * disk_r },
+            .height = .{ .unit = .px, .value = 2 * disk_r },
+            .inset_start = c.x - disk_r,
+            .inset_top = c.y - disk_r,
+            .flags = .{ .inset_start = true, .inset_top = true },
+        });
+        if (self.title.len > 0) {
+            self.title_box = box(txn, root, self.titleRect(), .{ .axis = .row, .align_items = .center });
+            self.title_text = face.textGrow(txn, self.title_box, self.title);
+        }
+        for (self.items[0..self.count()], 0..) |item, i| {
+            const r = self.itemRect(i);
+            self.boxes[i] = box(txn, root, r, .{ .axis = .row, .align_items = .center });
+            if (item.icon != .none) {
+                // The icon a little in, the text centred in the rest, which
+                // starts two pixels before the icon ends.
+                self.icon_nodes[i] = face.icon(txn, self.boxes[i]);
+                siv.setDefaultLayout(txn, self.icon_nodes[i], .{ .padding = .{ .start = 0.3 * theme.unit + 4 } });
+            }
+            self.texts[i] = face.textGrow(txn, self.boxes[i], item.label);
+            if (item.icon != .none) {
+                siv.setDefaultLayout(txn, self.texts[i], .{ .grow = 1, .shrink = 1, .padding = .{ .end = 2 } });
+            }
+        }
+        self.apply(txn);
     }
 };
 
@@ -388,7 +448,7 @@ const Pie = struct {
 /// valid while the pie is open.
 pub fn openPie(window: siv.Window, items: []const PieItem, title: []const u8, x: f32, y: f32, owner: siv.Node) void {
     const txn = siv.txnBegin(window) catch return;
-    const node = siv.canvas(txn, siv.windowGetRoot(window), .{});
+    const node = siv.stack(txn, siv.windowGetRoot(window), .{});
     const self = widget.create(Pie, txn, node, title) orelse {
         siv.txnAbort(txn);
         return;
@@ -396,10 +456,15 @@ pub fn openPie(window: siv.Window, items: []const PieItem, title: []const u8, x:
     self.items = items;
     self.title = self.core.label;
     self.owner = owner;
-    self.center = .{ .x = x, .y = y };
+    // Keep the whole pie inside the window.
+    const size = siv.windowGetSize(window) catch siv.Size{ .width = 2 * x, .height = 2 * y };
+    const mx = pie_radius + 6 * theme.unit;
+    const my = pie_radius + 2.5 * theme.unit;
+    self.center = .{ .x = @round(@max(mx, @min(size.width - mx, x))), .y = @round(@max(my, @min(size.height - my, y))) };
     self.pointer = self.center;
-    siv.setCanvas(txn, node, .{ .user_data = self, .draw = Pie.drawFn });
     siv.setLayout(txn, node, .{ .align_x = .stretch, .align_y = .stretch });
+    self.build(txn);
+    siv.onDefault(txn, node, .settings, Pie.onSettings, null, self);
     siv.setSemantics(txn, node, .{ .role = .menu, .label = if (title.len > 0) title else "Pie Menu", .flags = .{ .focusable = true, .modal = true } });
     siv.setVisual(txn, node, .{ .flags = .{ .no_focus_ring = true } });
     siv.on(txn, node, .pointer, Pie.onPointer, null, self);

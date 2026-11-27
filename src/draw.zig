@@ -65,6 +65,16 @@ pub const Corners = packed struct {
         return .{ .tl = a.tl and b.tl, .tr = a.tr and b.tr, .br = a.br and b.br, .bl = a.bl and b.bl };
     }
 
+    /// The radii as a node's visual takes them (logical corners).
+    pub fn visual(c: Corners, rad: f32) siv.Corners {
+        return .{
+            .top_start = if (c.tl) rad else 0,
+            .top_end = if (c.tr) rad else 0,
+            .bottom_end = if (c.br) rad else 0,
+            .bottom_start = if (c.bl) rad else 0,
+        };
+    }
+
     fn radii(c: Corners, rad: f32) siv.Radii {
         return .{
             .top_left = if (c.tl) rad else 0,

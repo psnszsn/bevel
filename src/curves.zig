@@ -297,7 +297,13 @@ const RampWidget = struct {
 
 /// A gradient with draggable colour stops.  Change the active stop's colour
 /// through `ramp.col[ramp.active]`, then invalidate the widget.
-pub fn colorRamp(txn: siv.Txn, parent: siv.Node, ramp: *ColorRamp) siv.Node {
+pub const RampOptions = struct {
+    /// The ramp it shows and edits.  Borrowed: must outlive the widget.
+    ramp: *ColorRamp,
+};
+
+pub fn colorRamp(txn: siv.Txn, parent: siv.Node, opts: RampOptions) siv.Node {
+    const ramp = opts.ramp;
     const self = widget.leaf(RampWidget, txn, parent, "Color Ramp", 6 * theme.unit, RampWidget.drawFn, .{ .interactive = false }) orelse return .null;
     self.ramp = ramp;
     self.core.height = 1.6 * theme.unit;
@@ -311,6 +317,8 @@ pub fn colorRamp(txn: siv.Txn, parent: siv.Node, ramp: *ColorRamp) siv.Node {
 }
 
 pub const CurveOptions = struct {
+    /// The curve it shows and edits.  Borrowed: must outlive the widget.
+    curve: *Curve,
     /// Height in units.
     height: f32 = 8,
 };
@@ -436,7 +444,8 @@ const CurveWidget = struct {
 };
 
 /// A curve through draggable points, mapping 0..1 to 0..1.
-pub fn curveMapping(txn: siv.Txn, parent: siv.Node, curve: *Curve, opts: CurveOptions) siv.Node {
+pub fn curveMapping(txn: siv.Txn, parent: siv.Node, opts: CurveOptions) siv.Node {
+    const curve = opts.curve;
     const self = widget.leaf(CurveWidget, txn, parent, "Curve", 6 * theme.unit, CurveWidget.drawFn, .{ .interactive = false }) orelse return .null;
     self.curve = curve;
     self.core.height = opts.height * theme.unit;

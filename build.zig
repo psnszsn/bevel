@@ -6,7 +6,7 @@ pub fn build(b: *std.Build) void {
     const siv = b.dependency("siv", .{ .target = target, .optimize = optimize });
     const siv_mod = siv.module("siv");
 
-    const bws = b.addModule("bws", .{
+    const bevel = b.addModule("bevel", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
         .optimize = optimize,
@@ -19,7 +19,7 @@ pub fn build(b: *std.Build) void {
     options.addOptionPathDirectory("icon_dir", b.path("assets/icons"));
 
     const exe = b.addExecutable(.{
-        .name = "bw-siv-demo",
+        .name = "bevel-demo",
         .root_module = b.createModule(.{
             .root_source_file = b.path("demo/main.zig"),
             .target = target,
@@ -27,7 +27,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
             .imports = &.{
                 .{ .name = "siv", .module = siv_mod },
-                .{ .name = "bws", .module = bws },
+                .{ .name = "bevel", .module = bevel },
                 .{ .name = "build_options", .module = options.createModule() },
             },
         }),
@@ -45,7 +45,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
             .imports = &.{
                 .{ .name = "siv", .module = siv_mod },
-                .{ .name = "bws", .module = bws },
+                .{ .name = "bevel", .module = bevel },
                 .{ .name = "build_options", .module = options.createModule() },
             },
         }),

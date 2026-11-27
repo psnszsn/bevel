@@ -16,8 +16,10 @@ const state = @import("state.zig");
 const widget = @import("widget.zig");
 const icons = @import("icons.zig");
 const color = @import("color.zig");
+const face = @import("face.zig");
 
 const Core = widget.Core;
+const Face = face.Face;
 const Rect = draw.Rect;
 const Point = draw.Point;
 const Ctx = draw.Ctx;
@@ -28,7 +30,16 @@ const Ctx = draw.Ctx;
 pub const SideTab = struct {
     icon: icons.Icon,
     /// The accessible name, also shown as the tooltip.
-    name: []const u8,
+    label: []const u8,
+};
+
+pub const SideTabsOptions = struct {
+    /// The tabs.  Borrowed for the build only.
+    items: []const SideTab,
+    selected: u32 = 0,
+    /// The accessible name of the strip.
+    label: []const u8 = "Tabs",
+    disabled: bool = false,
 };
 
 const SideTabs = struct {
@@ -36,13 +47,15 @@ const SideTabs = struct {
     selected: u32 = 0,
     count: u32 = 0,
 
-    fn drawBack(_: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        // The strip takes the colour of an unselected tab, so the selected
-        // one, in the region's colour, stands out in every theme.
-        const ctx: Ctx = .{ .d = d };
-        const r: Rect = .{ .x = 0, .y = 0, .w = w, .h = h };
-        ctx.fillRect(r, state.theme.tabs_bg);
-        ctx.fillRect(r, state.theme.tab.inner);
+    // The strip takes the colour of an unselected tab, over the tab
+    // region's, so the selected one, in the region's colour, stands out in
+    // every theme.
+    fn backLook() siv.VisualDesc.Options {
+        return .{ .background = state.theme.tabs_bg.toSiv() };
+    }
+
+    fn tabLook() siv.VisualDesc.Options {
+        return .{ .background = state.theme.tab.inner.toSiv() };
     }
 
     fn itemAt(self: *const SideTabs, index: u32) siv.Node {
@@ -53,20 +66,15 @@ const SideTabs = struct {
     }
 
     fn apply(self: *SideTabs, txn: siv.Txn) void {
+        siv.setSemantics(txn, self.core.node, .{ .role = .tab_list, .label = self.core.label, .flags = .{ .disabled = self.core.disabled } });
         var n = siv.nodeGetRelated(self.core.node, .first_child);
-        var i: u32 = 0;
-        while (n != .null) : (i += 1) {
-            if (widget.get(SideTabItem, n)) |tab| {
-                const on = i == self.selected;
-                widget.semantics(txn, &tab.core, .tab, .{ .selected = if (on) .on else .off, .position = i + 1, .set_size = self.count, .flags = .{ .focusable = on } });
-                siv.invalidate(txn, n);
-            }
-            n = siv.nodeGetRelated(n, .next);
+        while (n != .null) : (n = siv.nodeGetRelated(n, .next)) {
+            if (widget.get(SideTabItem, n)) |tab| tab.apply(txn);
         }
     }
 
     fn choose(self: *SideTabs, window: siv.Window, index: u32, focus: bool) void {
-        if (index >= self.count or index == self.selected) return;
+        if (self.core.disabled or index >= self.count or index == self.selected) return;
         const txn = siv.txnBegin(window) catch return;
         self.selected = index;
         self.apply(txn);
@@ -101,33 +109,71 @@ const SideTabs = struct {
     fn getValue(user_data: ?*anyopaque, _: siv.Node) callconv(.c) f64 {
         return @floatFromInt(widget.cast(SideTabs, user_data).selected);
     }
+
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(SideTabs, user_data);
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        self.apply(txn);
+    }
+
+    fn setDisabled(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, value: bool) callconv(.c) void {
+        const self = widget.cast(SideTabs, user_data);
+        self.core.disabled = value;
+        self.apply(txn);
+    }
+
+    /// `.tab`: the tab at `index`, to rename it or change its icon.
+    fn getPart(user_data: ?*anyopaque, _: siv.Node, part: siv.WidgetPart, index: u32) callconv(.c) siv.Node {
+        const self = widget.cast(SideTabs, user_data);
+        if (part != .tab or index >= self.count) return .null;
+        return self.itemAt(index);
+    }
 };
 
 const SideTabItem = struct {
     core: Core = .{},
+    face: Face = .{},
     index: u32 = 0,
     icon: icons.Icon = .none,
+    icon_node: siv.Node = .null,
 
     const side: f32 = 1.35 * theme.unit;
+    const icon_at: f32 = @round((side - theme.icon_size) / 2);
 
     fn group(node: siv.Node) ?*SideTabs {
         return widget.get(SideTabs, siv.nodeGetRelated(node, .parent));
     }
 
-    fn drawFn(user_data: ?*anyopaque, node: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        const self = widget.cast(SideTabItem, user_data);
-        const g = group(node) orelse return;
-        const ctx: Ctx = .{ .d = d };
+    pub fn apply(self: *SideTabItem, txn: siv.Txn) void {
+        const g = group(self.core.node) orelse return;
         const t = &state.theme;
         const selected = g.selected == self.index;
-        const r: Rect = .{ .x = 0, .y = 0, .w = w, .h = h };
+        self.core.disabled = g.core.disabled;
+        widget.semantics(txn, &self.core, .tab, .{ .selected = if (selected) .on else .off, .position = self.index + 1, .set_size = g.count, .flags = .{ .focusable = selected } });
+        siv.setTooltip(txn, self.core.node, self.core.label);
         // The selected tab joins the region beside it.
-        if (selected) {
-            ctx.fillRound(r, t.tab.radius(), .left, t.tab.inner_sel);
-        } else if (self.core.hover) {
-            ctx.fillRound(r, t.tab.radius(), .left, t.tab.inner_sel.opacity(0.4));
-        }
-        ctx.icon(self.icon, r, if (selected) t.tab.text_sel else t.tab.text);
+        face.style(txn, &self.core, self.face, .{
+            .colors = t.tab,
+            .fill = selected or self.core.hover,
+            .fill_color = if (selected) t.tab.inner_sel else t.tab.inner_sel.opacity(0.4),
+            .outline = false,
+            .corners = .left,
+            // The icon on whole pixels: Blender rounds where it goes.
+            .padding = .{ .start = icon_at, .top = icon_at },
+        });
+        face.setIcon(txn, self.icon_node, self.icon, if (selected) t.tab.text_sel else t.tab.text);
+    }
+
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(SideTabItem, user_data);
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        self.apply(txn);
+    }
+
+    fn setIcon(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(SideTabItem, user_data);
+        self.icon = icons.fromName(widget.argText(ptr, len)) orelse return siv.txnFail(txn, .error_invalid_argument);
+        self.apply(txn);
     }
 
     fn onPointer(user_data: ?*anyopaque, node: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
@@ -146,41 +192,51 @@ const SideTabItem = struct {
         }
         return .pass;
     }
-
-    fn measure(_: ?*anyopaque, _: siv.Node, _: *const siv.Constraints) callconv(.c) siv.Size {
-        return .{ .width = side, .height = side };
-    }
 };
 
 /// A vertical strip of icon tabs, as in Blender's properties editor.
 /// Reports `change` with the tab's index.
-pub fn sideTabs(txn: siv.Txn, parent: siv.Node, items: []const SideTab, selected: u32) siv.Node {
+/// `siv.widgetGetPart` with `.tab` gives a tab's node.
+pub fn sideTabs(txn: siv.Txn, parent: siv.Node, opts: SideTabsOptions) siv.Node {
+    const items = opts.items;
+    const selected = opts.selected;
     if (items.len == 0 or selected >= items.len) {
         siv.txnFail(txn, .error_invalid_argument);
         return .null;
     }
     const outer = siv.stack(txn, parent, .{ .align_x = .stretch, .align_y = .stretch });
     widget.rigid(txn, outer);
-    const back = siv.canvas(txn, outer, .{ .draw = SideTabs.drawBack });
-    siv.setSemantics(txn, back, .{ .role = .none });
+    _ = face.backdrop(txn, outer, .{}, SideTabs.backLook);
+    _ = face.backdrop(txn, outer, .{}, SideTabs.tabLook);
     const col = siv.flex(txn, outer, .{ .axis = .column, .gap = 1, .align_items = .start });
     siv.setLayout(txn, col, .{ .padding = .{ .start = 3, .top = 4, .bottom = 4 } });
-    const self = widget.create(SideTabs, txn, col, "Tabs") orelse return .null;
+    const self = widget.create(SideTabs, txn, col, opts.label) orelse return .null;
     self.core.root = outer;
     self.selected = selected;
     self.count = @intCast(items.len);
-    siv.setSemantics(txn, col, .{ .role = .tab_list, .label = "Tabs" });
+    self.core.disabled = opts.disabled;
     siv.onDefault(txn, col, .key, SideTabs.onKey, null, self);
-    siv.setWidget(txn, outer, .{ .user_data = self, .set_value = SideTabs.setValue, .get_value = SideTabs.getValue });
+    siv.setWidget(txn, outer, .{
+        .user_data = self,
+        .set_label = SideTabs.setLabel,
+        .set_disabled = SideTabs.setDisabled,
+        .set_value = SideTabs.setValue,
+        .get_value = SideTabs.getValue,
+        .get_part = SideTabs.getPart,
+    });
     for (items, 0..) |item, i| {
-        const node = siv.canvas(txn, col, .{});
-        const tab = widget.create(SideTabItem, txn, node, item.name) orelse return .null;
+        const tab = face.leaf(SideTabItem, txn, col, item.label, SideTabItem.side, .{
+            .flex = .{ .axis = .row, .align_items = .start },
+            .interactive = false,
+        }) orelse return .null;
+        const node = tab.core.node;
         tab.index = @intCast(i);
         tab.icon = item.icon;
-        siv.setCanvas(txn, node, .{ .user_data = tab, .draw = SideTabItem.drawFn, .measure = SideTabItem.measure });
-        widget.rigid(txn, node);
+        tab.core.height = SideTabItem.side;
+        tab.core.emboss = false;
+        tab.icon_node = face.icon(txn, tab.face.base);
         siv.onDefault(txn, node, .pointer, SideTabItem.onPointer, null, tab);
-        siv.setTooltip(txn, node, item.name);
+        siv.setWidget(txn, node, .{ .user_data = tab, .set_label = SideTabItem.setLabel, .set_icon = SideTabItem.setIcon });
     }
     self.apply(txn);
     return outer;
@@ -189,8 +245,8 @@ pub fn sideTabs(txn: siv.Txn, parent: siv.Node, items: []const SideTab, selected
 // ---------------------------------------------------------------------------
 // Area header
 
-fn drawHeaderBack(_: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-    (Ctx{ .d = d }).fillRect(.{ .x = 0, .y = 0, .w = w, .h = h }, state.theme.area_header);
+fn headerLook() siv.VisualDesc.Options {
+    return .{ .background = state.theme.area_header.toSiv() };
 }
 
 /// The bar across the top of an editor (Blender's area header).  Returns
@@ -198,8 +254,7 @@ fn drawHeaderBack(_: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) call
 pub fn areaHeader(txn: siv.Txn, parent: siv.Node) siv.Node {
     const outer = siv.stack(txn, parent, .{ .align_x = .stretch, .align_y = .stretch });
     widget.rigid(txn, outer);
-    const back = siv.canvas(txn, outer, .{ .draw = drawHeaderBack });
-    siv.setSemantics(txn, back, .{ .role = .none });
+    _ = face.backdrop(txn, outer, .{}, headerLook);
     const row = siv.flex(txn, outer, .{ .axis = .row, .gap = 4, .align_items = .center });
     siv.setLayout(txn, row, .{ .padding = .{ .start = 6, .end = 6, .top = 3, .bottom = 3 } });
     siv.setSemantics(txn, row, .{ .role = .toolbar });
@@ -247,6 +302,7 @@ pub const HotkeyOptions = struct {
     hotkey: Hotkey = .{},
     /// The accessible name.
     label: []const u8 = "Shortcut",
+    disabled: bool = false,
 };
 
 fn isModifierKey(key: siv.Key) bool {
@@ -258,28 +314,26 @@ fn isModifierKey(key: siv.Key) bool {
 
 const HotkeyField = struct {
     core: Core = .{},
+    face: Face = .{},
     hotkey: Hotkey = .{},
     listening: bool = false,
+    text: siv.Node = .null,
 
-    fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        const self = widget.cast(HotkeyField, user_data);
-        const ctx: Ctx = .{ .d = d };
-        var colors = draw.widgetState(state.theme.textfield, .{ .hover = self.core.hover and !self.listening, .select = self.listening });
-        if (self.listening) colors.swapShade();
-        const p = widget.placement(&self.core);
-        const r = widget.baseRect(&self.core, p, w, h);
-        var base: draw.Base = .init(r, colors.radius(), p.corners);
-        base.emboss = !p.joined_down;
-        base.draw(ctx, colors);
+    pub fn apply(self: *HotkeyField, txn: siv.Txn) void {
+        widget.semantics(txn, &self.core, .button, .{ .flags = .{ .focusable = true } });
+        const colors = draw.widgetState(state.theme.textfield, .{ .hover = self.core.hover and !self.listening and !self.core.disabled, .select = self.listening, .disabled = self.core.disabled });
+        face.style(txn, &self.core, self.face, .{ .colors = colors, .padding = .{ .start = theme.pad, .end = theme.pad } });
         var buf: [48]u8 = undefined;
         const shown = self.hotkey.format(&buf);
-        const tr: Rect = .{ .x = theme.pad, .y = 0, .w = w - 2 * theme.pad, .h = self.core.height };
         if (self.listening) {
-            ctx.text(tr, "Press a key", colors.text, .center);
+            face.setText(txn, self.text, "Press a key");
+            face.setTextColor(txn, self.text, colors.text, .center);
         } else if (shown.len == 0) {
-            ctx.text(tr, "None", colors.text.opacity(0.5), .center);
+            face.setText(txn, self.text, "None");
+            face.setTextColor(txn, self.text, colors.text.opacity(0.5), .center);
         } else {
-            ctx.text(tr, shown, colors.text, .center);
+            face.setText(txn, self.text, shown);
+            face.setTextColor(txn, self.text, colors.text, .center);
         }
     }
 
@@ -291,8 +345,22 @@ const HotkeyField = struct {
 
     fn onActivate(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
         const self = widget.cast(HotkeyField, user_data);
+        if (self.core.disabled) return .pass;
         self.setListening(e.window, !self.listening);
         return .handled;
+    }
+
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(HotkeyField, user_data);
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        self.apply(txn);
+    }
+
+    fn setDisabled(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, value: bool) callconv(.c) void {
+        const self = widget.cast(HotkeyField, user_data);
+        self.core.disabled = value;
+        if (value) self.listening = false;
+        self.apply(txn);
     }
 
     fn onFocus(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
@@ -323,10 +391,13 @@ const HotkeyField = struct {
 /// A button that records the next key press.  Click it, then press a key.
 /// Reports `change`; read the result with `hotkeyOf`.
 pub fn hotkey(txn: siv.Txn, parent: siv.Node, opts: HotkeyOptions) siv.Node {
-    const self = widget.leaf(HotkeyField, txn, parent, opts.label, 5 * theme.unit, HotkeyField.drawFn, .{}) orelse return .null;
+    const self = face.leaf(HotkeyField, txn, parent, opts.label, 5 * theme.unit, .{}) orelse return .null;
     self.hotkey = opts.hotkey;
+    self.core.disabled = opts.disabled;
+    self.text = face.textGrow(txn, self.face.base, "None");
+    self.apply(txn);
     const node = self.core.node;
-    widget.semantics(txn, &self.core, .button, .{ .flags = .{ .focusable = true } });
+    siv.setWidget(txn, node, .{ .user_data = self, .set_label = HotkeyField.setLabel, .set_disabled = HotkeyField.setDisabled });
     siv.onDefault(txn, node, .activate, HotkeyField.onActivate, null, self);
     siv.onDefault(txn, node, .focus, HotkeyField.onFocus, null, self);
     // Before the window's shortcuts and the default Enter and Space.
@@ -359,6 +430,19 @@ const NormalBall = struct {
     fn measure(user_data: ?*anyopaque, _: siv.Node, _: *const siv.Constraints) callconv(.c) siv.Size {
         const self = widget.cast(NormalBall, user_data);
         return .{ .width = self.side, .height = self.side };
+    }
+
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(NormalBall, user_data);
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        widget.semantics(txn, &self.core, .slider, .{});
+    }
+
+    fn setDisabled(user_data: ?*anyopaque, txn: siv.Txn, node: siv.Node, value: bool) callconv(.c) void {
+        const self = widget.cast(NormalBall, user_data);
+        self.core.disabled = value;
+        widget.semantics(txn, &self.core, .slider, .{});
+        siv.invalidate(txn, node);
     }
 
     fn onPointer(user_data: ?*anyopaque, node: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
@@ -432,6 +516,7 @@ pub fn normalBall(txn: siv.Txn, parent: siv.Node, opts: NormalOptions) siv.Node 
     widget.semantics(txn, &self.core, .slider, .{});
     siv.setCursor(txn, node, .crosshair);
     siv.onDefault(txn, node, .pointer, NormalBall.onPointer, null, self);
+    siv.setWidget(txn, node, .{ .user_data = self, .set_label = NormalBall.setLabel, .set_disabled = NormalBall.setDisabled });
     return node;
 }
 
@@ -457,6 +542,12 @@ const Histogram = struct {
     core: Core = .{},
     bins: []const f32 = &.{},
     channels: u2 = 1,
+
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(Histogram, user_data);
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        widget.semantics(txn, &self.core, .image, .{});
+    }
 
     fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
         const self = widget.cast(Histogram, user_data);
@@ -511,5 +602,6 @@ pub fn histogram(txn: siv.Txn, parent: siv.Node, opts: HistogramOptions) siv.Nod
     self.core.height = opts.height * theme.unit;
     self.core.emboss = false;
     widget.semantics(txn, &self.core, .image, .{});
+    siv.setWidget(txn, self.core.node, .{ .user_data = self, .set_label = Histogram.setLabel });
     return self.core.node;
 }

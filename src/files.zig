@@ -129,6 +129,8 @@ pub const Bookmark = struct {
 };
 
 pub const FileBrowserOptions = struct {
+    /// The folder it shows and the choice.  Borrowed: must outlive the widget.
+    browser: *FileBrowser,
     confirm_label: []const u8 = "Open",
     /// Borrowed: must outlive the widget.
     bookmarks: []const Bookmark = &.{.{ .label = "Root", .path = "/", .icon = .disk_drive }},
@@ -171,12 +173,13 @@ fn iconFor(name: []const u8, is_dir: bool) icons.Icon {
 const View = struct {
     core: widget.Core = .{},
     fb: *FileBrowser = undefined,
-    opts: FileBrowserOptions = .{},
+    /// Set when the view is built.
+    opts: FileBrowserOptions = undefined,
     root: siv.Node = .null,
     path_field: siv.Node = .null,
     filter_field: siv.Node = .null,
     name_field: siv.Node = .null,
-    list: panel.List = .{},
+    list: siv.Node = .null,
     status: siv.Node = .null,
     filter: [64]u8 = undefined,
     filter_len: usize = 0,
@@ -192,7 +195,8 @@ const View = struct {
             if (!fb.show_hidden and name.len > 0 and name[0] == '.') continue;
             if (!containsIgnoreCase(name, filter)) continue;
             var buf: [32]u8 = undefined;
-            _ = panel.listItem(txn, self.list.content, name, .{
+            _ = panel.listItem(txn, siv.widgetGetPart(self.list, .content, 0), .{
+                .label = name,
                 .id = @intCast(i),
                 .icon = iconFor(name, e.is_dir),
                 .detail = if (e.is_dir) "" else formatSize(&buf, e.size),
@@ -313,7 +317,8 @@ const View = struct {
 };
 
 /// The file browser for `fb`, which must outlive it.
-pub fn fileBrowser(txn: siv.Txn, parent: siv.Node, fb: *FileBrowser, opts: FileBrowserOptions) siv.Node {
+pub fn fileBrowser(txn: siv.Txn, parent: siv.Node, opts: FileBrowserOptions) siv.Node {
+    const fb = opts.browser;
     const root = siv.flex(txn, parent, .{ .axis = .row, .gap = 8, .align_items = .start });
     if (root == .null) return root;
     widget.rigid(txn, root);
@@ -328,11 +333,11 @@ pub fn fileBrowser(txn: siv.Txn, parent: siv.Node, fb: *FileBrowser, opts: FileB
     siv.setLayout(txn, side, .{ .width = .{ .unit = .px, .value = 8 * theme.unit } });
     const side_layout = widget.create(widget.Layout, txn, side, "") orelse return .null;
     side_layout.axis = .column;
-    _ = basic.label(txn, side, "Bookmarks", .{ .dim = true });
+    _ = basic.label(txn, side, .{ .label = "Bookmarks", .dim = true });
     const marks = panel.listBox(txn, side, .{ .rows = @max(3, @as(f32, @floatFromInt(opts.bookmarks.len))), .label = "Bookmarks" });
-    for (opts.bookmarks, 0..) |b, i| _ = panel.listItem(txn, marks.content, b.label, .{ .id = @intCast(i), .icon = b.icon });
-    siv.on(txn, marks.root, .select, View.onBookmark, null, self);
-    siv.on(txn, basic.checkbox(txn, side, "Show Hidden", .{ .value = fb.show_hidden }), .change, View.onHidden, null, self);
+    for (opts.bookmarks, 0..) |b, i| _ = panel.listItem(txn, siv.widgetGetPart(marks, .content, 0), .{ .label = b.label, .id = @intCast(i), .icon = b.icon });
+    siv.on(txn, marks, .select, View.onBookmark, null, self);
+    siv.on(txn, basic.checkbox(txn, side, .{ .label = "Show Hidden", .value = fb.show_hidden }), .change, View.onHidden, null, self);
 
     // The folder.
     const main = siv.flex(txn, root, .{ .axis = .column, .gap = 2, .align_items = .stretch });
@@ -342,13 +347,9 @@ pub fn fileBrowser(txn: siv.Txn, parent: siv.Node, fb: *FileBrowser, opts: FileB
 
     const bar = siv.flex(txn, main, .{ .axis = .row, .gap = 4, .align_items = .start });
     widget.rigid(txn, bar);
-    const up = basic.button(txn, bar, "", .{ .icon = .file_parent });
-    siv.setSemantics(txn, up, .{ .role = .button, .label = "Parent Folder", .flags = .{ .focusable = true } });
-    siv.setTooltip(txn, up, "Parent Folder");
+    const up = basic.button(txn, bar, .{ .label = "Parent Folder", .icon = .file_parent, .icon_only = true });
     siv.on(txn, up, .activate, View.onUp, null, self);
-    const refresh = basic.button(txn, bar, "", .{ .icon = .file_refresh });
-    siv.setSemantics(txn, refresh, .{ .role = .button, .label = "Refresh", .flags = .{ .focusable = true } });
-    siv.setTooltip(txn, refresh, "Refresh");
+    const refresh = basic.button(txn, bar, .{ .label = "Refresh", .icon = .file_refresh, .icon_only = true });
     siv.on(txn, refresh, .activate, View.onRefresh, null, self);
     self.path_field = text_mod.textField(txn, bar, .{ .label = "Path", .text = fb.path.items });
     siv.setLayout(txn, self.path_field, .{ .grow = 1, .basis = .{ .unit = .px, .value = 0 } });
@@ -358,7 +359,7 @@ pub fn fileBrowser(txn: siv.Txn, parent: siv.Node, fb: *FileBrowser, opts: FileB
     siv.on(txn, self.filter_field, .change, View.onFilter, null, self);
 
     self.list = panel.listBox(txn, main, .{ .rows = opts.rows, .label = "Files" });
-    siv.on(txn, self.list.root, .select, View.onEntry, null, self);
+    siv.on(txn, self.list, .select, View.onEntry, null, self);
     self.status = siv.text(txn, main, "");
     siv.setTextStyle(txn, self.status, .{ .family = theme.font_family, .font_size = theme.font_size, .color_token = .muted_fg });
 
@@ -367,8 +368,8 @@ pub fn fileBrowser(txn: siv.Txn, parent: siv.Node, fb: *FileBrowser, opts: FileB
     self.name_field = text_mod.textField(txn, bottom, .{ .label = "File Name", .placeholder = "File name" });
     siv.setLayout(txn, self.name_field, .{ .grow = 1, .basis = .{ .unit = .px, .value = 0 } });
     siv.on(txn, self.name_field, .activate, View.onConfirm, null, self);
-    siv.on(txn, basic.button(txn, bottom, "Cancel", .{}), .activate, View.onCancel, null, self);
-    siv.on(txn, basic.button(txn, bottom, opts.confirm_label, .{ .active_default = true }), .activate, View.onConfirm, null, self);
+    siv.on(txn, basic.button(txn, bottom, .{ .label = "Cancel" }), .activate, View.onCancel, null, self);
+    siv.on(txn, basic.button(txn, bottom, .{ .label = opts.confirm_label, .active_default = true }), .activate, View.onConfirm, null, self);
 
     fb.load();
     self.fill(txn);

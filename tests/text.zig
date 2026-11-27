@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const siv = @import("siv");
-const bws = @import("bws");
+const bevel = @import("bevel");
 const h = @import("harness.zig");
 
 const Seen = struct {
@@ -13,7 +13,7 @@ const Seen = struct {
 
     fn onChange(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
         const self: *Seen = @ptrCast(@alignCast(user_data));
-        const text = bws.widget.eventText(e);
+        const text = bevel.widget.eventText(e);
         self.changes += 1;
         self.len = @min(text.len, self.buf.len);
         @memcpy(self.buf[0..self.len], text[0..self.len]);
@@ -32,7 +32,7 @@ test "text field: typing reports the text, Enter activates" {
     defer t.deinit();
     var seen: Seen = .{};
     const txn = try siv.txnBegin(t.window);
-    const field = bws.textField(txn, t.page, .{ .label = "Name", .text = "Cube" });
+    const field = bevel.textField(txn, t.page, .{ .label = "Name", .text = "Cube" });
     siv.on(txn, field, .change, Seen.onChange, null, &seen);
     siv.on(txn, field, .activate, Seen.onEnter, null, &seen);
     try siv.txnCommit(txn);
@@ -45,12 +45,12 @@ test "text field: typing reports the text, Enter activates" {
     try t.settle();
     try std.testing.expectEqualStrings("Cube.001", seen.buf[0..seen.len]);
     var buf: [64]u8 = undefined;
-    try std.testing.expectEqualStrings("Cube.001", bws.fieldText(field, &buf));
+    try std.testing.expectEqualStrings("Cube.001", bevel.fieldText(field, &buf));
 
     try siv.testKey(t.window, .@"return", .{}, "\r");
     try t.settle();
     try std.testing.expectEqual(1, seen.enters);
-    try std.testing.expectEqualStrings("Cube.001", bws.fieldText(field, &buf));
+    try std.testing.expectEqualStrings("Cube.001", bevel.fieldText(field, &buf));
 }
 
 test "search field: the clear button empties it" {
@@ -58,7 +58,7 @@ test "search field: the clear button empties it" {
     defer t.deinit();
     var seen: Seen = .{};
     const txn = try siv.txnBegin(t.window);
-    const field = bws.searchField(txn, t.page, .{ .text = "mat" });
+    const field = bevel.searchField(txn, t.page, .{ .text = "mat" });
     siv.on(txn, field, .change, Seen.onChange, null, &seen);
     try siv.txnCommit(txn);
     try t.settle();
@@ -67,7 +67,7 @@ test "search field: the clear button empties it" {
     try siv.testClick(t.window, 300 - 8, b.y + 10, .primary);
     try t.settle();
     var buf: [64]u8 = undefined;
-    try std.testing.expectEqualStrings("", bws.fieldText(field, &buf));
+    try std.testing.expectEqualStrings("", bevel.fieldText(field, &buf));
     try std.testing.expectEqual(1, seen.changes);
     try std.testing.expectEqual(0, seen.len);
 }

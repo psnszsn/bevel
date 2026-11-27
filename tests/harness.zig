@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const siv = @import("siv");
-const bws = @import("bws");
+const bevel = @import("bevel");
 const build_options = @import("build_options");
 
 pub const Harness = struct {
@@ -19,13 +19,13 @@ pub const Harness = struct {
             .flags = .{ .no_system_fonts = true, .no_system_icons = true, .reduced_motion = true },
         });
         errdefer siv.appDestroy(app);
-        try bws.init(app, .{ .icon_dir = build_options.icon_dir });
-        try siv.appSetDefaultFont(app, bws.metrics.font_family);
+        try bevel.init(app, .{ .icon_dir = build_options.icon_dir });
+        try siv.appSetDefaultFont(app, bevel.metrics.font_family);
         const window = try siv.windowCreate(app, .{ .title = "test", .width = 400, .height = 400 });
         var h: Harness = .{ .app = app, .window = window };
         const txn = try siv.txnBegin(window);
         errdefer siv.txnAbort(txn);
-        h.page = bws.column(txn, siv.windowGetRoot(window), .{});
+        h.page = bevel.column(txn, siv.windowGetRoot(window), .{});
         siv.setLayout(txn, h.page, .{ .width = .{ .unit = .px, .value = 300 }, .align_x = .start, .align_y = .start });
         try siv.txnCommit(txn);
         return h;

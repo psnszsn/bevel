@@ -1,5 +1,7 @@
-//! Shared plumbing for widgets drawn on a canvas: state kept with the node,
-//! hover and press tracking, sizing, and joined corners in align groups.
+//! Shared plumbing for widgets: state kept with the node, hover and press
+//! tracking, sizing, and joined corners in align groups.  Widgets are built
+//! from siv nodes (`face.zig`) or, where they are drawings, on a canvas
+//! (`leaf`).
 //!
 //! SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -28,16 +30,29 @@ pub const Core = struct {
     /// Draws an emboss line under the widget, which takes one more pixel.
     emboss: bool = true,
     label: []const u8 = "",
+    /// A label set after the widget was built (`setLabel`).  It is kept
+    /// here, in the widget's own state, so that a transaction that fails
+    /// after setting it cannot leave `label` pointing at freed memory.
+    label_buf: [max_label]u8 = undefined,
+
+    pub const max_label = 255;
 
     pub fn flags(self: *const Core) draw.Flags {
         return .{ .hover = self.hover and !self.disabled, .disabled = self.disabled };
     }
 
-    /// Redraws the widget from an event handler.
+    /// Shows the widget's state again from an event handler.
     pub fn redraw(self: *const Core, window: siv.Window) void {
         const txn = siv.txnBegin(window) catch return;
-        siv.invalidate(txn, self.node);
+        self.refresh(txn);
         siv.txnCommit(txn) catch {};
+    }
+
+    /// Shows the widget's state again: a widget built from nodes styles
+    /// itself again (`face.zig`), a canvas draws again.
+    pub fn refresh(self: *const Core, txn: siv.Txn) void {
+        if (get(Restyle, self.root)) |r| if (r.apply) |f| return f(txn, self.root);
+        siv.invalidate(txn, self.node);
     }
 
     /// Updates hover and press state from a pointer event.  Returns true if
@@ -82,6 +97,23 @@ pub fn create(comptime T: type, txn: siv.Txn, node: siv.Node, label: []const u8)
     ptr.core.root = node;
     ptr.core.label = tail[0..label.len];
     return ptr;
+}
+
+/// Replaces a widget's label (`siv.widgetSetLabel`).  A label longer than
+/// `Core.max_label` bytes fails the transaction; returns false then.
+pub fn setLabel(txn: siv.Txn, core: *Core, text: []const u8) bool {
+    if (text.len > Core.max_label) {
+        siv.txnFail(txn, .error_limit_exceeded);
+        return false;
+    }
+    std.mem.copyForwards(u8, core.label_buf[0..text.len], text);
+    core.label = core.label_buf[0..text.len];
+    return true;
+}
+
+/// The text a `siv.widgetSet*` string callback gets.
+pub fn argText(ptr: ?[*]const u8, len: usize) []const u8 {
+    return if (ptr) |p| p[0..len] else "";
 }
 
 /// The state `create` gave `node`, or null if it is not a `T` widget.
@@ -129,19 +161,6 @@ pub fn placement(core: *const Core) Placement {
     return p;
 }
 
-/// The rectangle a widget draws its base in, given its canvas size.  A
-/// widget joined to the next one reaches one pixel past its canvas, where it
-/// is clipped, so the two share the next one's outline.
-pub fn baseRect(core: *const Core, p: Placement, w: f32, h: f32) Rect {
-    _ = h;
-    return .{
-        .x = 0,
-        .y = 0,
-        .w = w + @as(f32, if (p.joined_right) 1 else 0),
-        .h = core.height + @as(f32, if (p.joined_down) 1 else 0),
-    };
-}
-
 /// The canvas `measure` callback for every leaf widget: at least `min_w`
 /// wide, filling the width it is offered.
 pub fn measure(user_data: ?*anyopaque, _: siv.Node, c: *const siv.Constraints) callconv(.c) siv.Size {
@@ -167,24 +186,55 @@ pub const LeafOptions = struct {
     role: siv.Role = .button,
     focusable: bool = true,
     interactive: bool = true,
-    /// Put the canvas in a stack, so an editor can be laid over it.
-    stacked: bool = false,
 };
 
-/// Marks the stack of a stacked widget, so siblings can find its canvas.
-const StackRoot = struct {
+/// Marks a widget built from siv nodes rather than drawn on a canvas, with
+/// what restyles it when its place in a joined group changes.
+pub const Restyle = struct {
     core: Core = .{},
-    canvas: siv.Node = .null,
+    apply: ?*const fn (siv.Txn, siv.Node) void = null,
 };
 
-/// The canvas of the widget whose root is `root`.
-fn canvasOf(root: siv.Node) siv.Node {
-    if (get(StackRoot, root)) |sr| return sr.canvas;
-    return root;
+/// Tells the widget `root` that a widget was added after it in a joined
+/// group, so it is no longer the last one.
+pub fn joinedNeighbourAdded(txn: siv.Txn, root: siv.Node) void {
+    if (get(Restyle, root)) |r| if (r.apply) |f| return f(txn, root);
+    siv.invalidateSize(txn, root);
+}
+
+/// The layout of a node-built widget's root, a stack: sized as a canvas
+/// widget is (`measure`), one pixel taller for the emboss line.
+pub fn nodeLayout(core: *const Core, p: Placement) siv.LayoutDesc.Options {
+    const emboss: f32 = if (core.emboss and !p.joined_down) 1 else 0;
+    var l: siv.LayoutDesc.Options = .{
+        .height = .{ .unit = .px, .value = core.height + emboss },
+        .min_width = core.min_w,
+    };
+    const in_row = if (get(Layout, siv.nodeGetRelated(core.root, .parent))) |pl| pl.axis == .row else false;
+    if (in_row) {
+        l.grow = 1;
+        l.basis = .{ .unit = .px, .value = 0 };
+    } else l.flags.no_shrink = true;
+    return l;
+}
+
+/// Where the base of a node-built widget sits in its root stack: clear of
+/// the emboss line, and in a joined group one pixel into the next widget,
+/// under its outline, so the two share it.
+pub fn baseInsets(core: *const Core, p: Placement, l: *siv.LayoutDesc.Options) void {
+    l.inset_start = 0;
+    l.inset_top = 0;
+    l.inset_end = if (p.joined_right) -1 else 0;
+    l.inset_bottom = if (p.joined_down) -1 else if (core.emboss) 1 else 0;
+    l.flags.inset_start = true;
+    l.flags.inset_end = true;
+    l.flags.inset_top = true;
+    l.flags.inset_bottom = true;
 }
 
 /// Makes the canvas for a `T` widget under `parent` and returns its state,
-/// or null once the transaction has failed.
+/// or null once the transaction has failed.  For widgets that are drawings
+/// (a curve, a histogram); the others are built from nodes (`face.zig`).
 pub fn leaf(
     comptime T: type,
     txn: siv.Txn,
@@ -194,22 +244,11 @@ pub fn leaf(
     drawFn: siv.DrawFn,
     opts: LeafOptions,
 ) ?*T {
-    var root: siv.Node = .null;
-    if (opts.stacked) {
-        root = siv.stack(txn, parent, .{ .align_x = .stretch, .align_y = .start });
-        if (root == .null) return null;
-    }
-    const node = siv.canvas(txn, if (opts.stacked) root else parent, .{});
+    const node = siv.canvas(txn, parent, .{});
     if (node == .null) return null;
+    const root = node;
     const self = create(T, txn, node, label) orelse return null;
     self.core.min_w = min_w;
-    if (opts.stacked) {
-        self.core.root = root;
-        const sr = create(StackRoot, txn, root, "") orelse return null;
-        sr.canvas = node;
-    } else {
-        root = node;
-    }
     siv.setCanvas(txn, node, .{ .user_data = self, .draw = drawFn, .measure = measure });
     // In a row every widget takes an equal share of the width.
     if (get(Layout, parent)) |l| {
@@ -218,7 +257,7 @@ pub fn leaf(
         } else rigid(txn, root);
         // The widget before this one is no longer the last of its group.
         const prev = siv.nodeGetRelated(root, .previous);
-        if (l.joined and prev != .null) siv.invalidateSize(txn, canvasOf(prev));
+        if (l.joined and prev != .null) joinedNeighbourAdded(txn, prev);
     }
     if (get(Layout, parent) == null) rigid(txn, root);
     if (opts.interactive) {

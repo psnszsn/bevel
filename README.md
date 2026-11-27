@@ -1,14 +1,22 @@
-# bw-siv: Blender's widgets for siv
+# bevel: Blender-style widgets for siv
 
 Blender's interface widgets (its look, metrics, themes and input rules) as
 a library for [siv](https://github.com/rockorager/siv), the retained-mode
-Wayland toolkit. It is the sibling of `bw`, the same widgets for DVUI, and
-shares its theme data, icons, drag rules and node graph model.
+Wayland toolkit.
 
-Because siv keeps a tree and tracks damage, a change redraws only the
-widget that changed: every widget here is a siv canvas node, which siv
-gives a compositor layer of its own. Menus, dropdowns and popovers are
-`xdg_popup` surfaces.
+![The demo's Basics page: buttons, toggles, checkboxes, enum rows, a progress bar and labels in Blender's Dark theme](docs/screenshot.png)
+
+Widgets are built from siv's own nodes: a widget's base is a node whose
+background, border, corner radii and shadow are Blender's fill, outline,
+rounding and emboss line, holding text nodes, icons and the small shapes
+Blender draws (arrows, the checkmark). siv lays them out, shapes their
+text and repaints only what changed. The widgets that are drawings (the
+colour wheel, curves, the node editor) are siv canvases. Menus, dropdowns
+and popovers are `xdg_popup` surfaces.
+
+Blender's vertical shading of a widget's fill is left out: siv's fills
+are flat. The default Dark theme shades nothing; Light shades text
+fields, number fields, sliders and checkboxes slightly.
 
 ## Build and run
 
@@ -18,7 +26,7 @@ Fontconfig and Vulkan; the flake provides them.
 ```sh
 nix develop -c zig build run     # the demo, on Wayland
 nix develop -c zig build test    # unit tests and headless widget tests
-nix develop -c ./zig-out/bin/bw-siv-demo --screenshot shots   # PNGs, no display needed
+nix develop -c ./zig-out/bin/bevel-demo --screenshot shots   # PNGs, no display needed
 ```
 
 The first build compiles siv and its dependencies and takes a few minutes.
@@ -27,19 +35,19 @@ The first build compiles siv and its dependencies and takes a few minutes.
 
 ```zig
 const siv = @import("siv");
-const bws = @import("bws");
+const bevel = @import("bevel");
 
 const app = try siv.appCreate(null);
-try bws.init(app, .{ .icon_dir = "assets/icons" });
+try bevel.init(app, .{ .icon_dir = "assets/icons" });
 const window = try siv.windowCreate(app, .{ .title = "Hello", .width = 320, .height = 200 });
 
 const txn = try siv.txnBegin(window);
 const root = siv.windowGetRoot(window);
 siv.setVisual(txn, root, .{ .background_token = .window_bg });
-const col = bws.column(txn, root, .{});
-const save = bws.button(txn, col, "Save", .{ .icon = .file_tick });
+const col = bevel.column(txn, root, .{});
+const save = bevel.button(txn, col, .{ .label = "Save", .icon = .file_tick });
 siv.on(txn, save, .activate, onSave, null, ctx);
-const rough = bws.slider(txn, col, .{ .label = "Roughness", .value = 0.5 });
+const rough = bevel.slider(txn, col, .{ .label = "Roughness", .value = 0.5 });
 siv.on(txn, rough, .change, onRoughness, null, ctx);
 try siv.txnCommit(txn);
 try siv.appRun(app);
@@ -47,12 +55,18 @@ try siv.appRun(app);
 
 Widgets follow siv's conventions:
 
-- A builder appends the widget under a parent in your transaction and
-  returns its node.
+- A builder takes the transaction, the parent and one options struct
+  (`.label`, `.icon`, `.disabled` and the widget's own), appends the
+  widget and returns its node.
 - Buttons report `activate`. Widgets with a value report `change` (the
   event's `value` or `index`) and answer `siv.widgetGetValue` and
   `siv.widgetSetValue`; setting a value from code reports nothing.
-- `bws.setTheme(app, bws.Theme.light)` switches every widget, and maps the
+- `siv.widgetSetLabel`, `siv.widgetSetIcon` (Blender's icon names, such
+  as `"add"`) and `siv.widgetSetDisabled` change a widget after it is
+  built. `siv.widgetGetPart` reaches inside one: a panel's, list's or tree
+  row's `.content` to add to, an enum row's `.item` and a tab row's
+  `.tab` at an index.
+- `bevel.setTheme(app, bevel.Theme.light)` switches every widget, and maps the
   Blender theme onto siv's colour tokens so stock siv nodes match.
 
 ## Widgets
@@ -71,15 +85,16 @@ Widgets follow siv's conventions:
 
 The demo has one page for each row, and a page showing every icon.
 
-Not ported from `bw`: dragging panels to reorder them, Blender's
-multi-value drag across number fields, the eyedropper, and thumbnails in
-the file browser.
+Not supported yet: dragging panels to reorder them, Blender's multi-value
+drag across number fields, the eyedropper, and thumbnails in the file
+browser.
 
 ## Layout of the source
 
 ```
 src/theme.zig, theme_presets.zig   Blender's Dark and Light themes and metrics
-src/draw.zig                       the widget base, state colours and shapes, on a siv canvas
+src/face.zig                       a widget built from siv nodes: its base, text, icons, glyphs
+src/draw.zig                       state colours, and the shapes drawn on canvases and glyphs
 src/widget.zig                     state kept with nodes, hover and press, joined corners
 src/input.zig                      number drag, snap, format and parse rules
 src/basic.zig, number.zig, text.zig, menu.zig, overlay.zig, panel.zig, extra.zig,

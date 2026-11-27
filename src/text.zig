@@ -18,8 +18,10 @@ const theme = @import("theme.zig");
 const state = @import("state.zig");
 const widget = @import("widget.zig");
 const icons = @import("icons.zig");
+const face = @import("face.zig");
 
 const Core = widget.Core;
+const Face = face.Face;
 const Rect = draw.Rect;
 const Ctx = draw.Ctx;
 
@@ -41,6 +43,7 @@ pub const TextFieldOptions = struct {
 
 const TextField = struct {
     core: Core = .{},
+    face: Face = .{},
     editor: siv.Node = .null,
     placeholder: []const u8 = "",
     icon: icons.Icon = .none,
@@ -49,37 +52,55 @@ const TextField = struct {
     focused: bool = false,
     empty: bool = true,
     hover_clear: bool = false,
+    /// Under the editor: the icon, the placeholder and the clear button.
+    icon_node: siv.Node = .null,
+    placeholder_node: siv.Node = .null,
+    clear_node: siv.Node = .null,
 
     fn clearRect(self: *const TextField, w: f32) Rect {
         return .{ .x = w - theme.unit, .y = 0, .w = theme.unit, .h = self.core.height };
     }
 
-    fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        const self = widget.cast(TextField, user_data);
-        const ctx: Ctx = .{ .d = d };
-        const p = widget.placement(&self.core);
-        const r = widget.baseRect(&self.core, p, w, h);
-        var colors = draw.widgetState(state.theme.textfield, .{
+    pub fn apply(self: *TextField, txn: siv.Txn) void {
+        const colors = draw.widgetState(state.theme.textfield, .{
             .hover = self.core.hover and !self.focused and !self.core.disabled,
             .select = self.focused,
             .disabled = self.core.disabled,
         });
-        if (self.focused) colors.swapShade();
-        var base: draw.Base = .init(r, colors.radius(), p.corners);
-        base.emboss = !p.joined_down;
-        base.draw(ctx, colors);
+        face.style(txn, &self.core, self.face, .{ .colors = colors, .padding = .{ .start = if (self.icon != .none) 0 else self.textStart() } });
+        face.setIcon(txn, self.icon_node, self.icon, colors.text.opacity(0.8));
+        face.setTextColor(txn, self.placeholder_node, colors.text.opacity(0.5), .left);
+        // Emptied rather than hidden: it keeps the clear button at the end.
+        siv.setHidden(txn, self.placeholder_node, false);
+        siv.setText(txn, self.placeholder_node, if (self.empty) self.placeholder else "");
+        face.setIcon(txn, self.clear_node, if (self.clear_button and !self.empty) .panel_close else .none, colors.text.opacity(if (self.hover_clear) 1.0 else 0.6));
+        if (self.editor != .null) {
+            const top = if (self.multiline) 0.2 * theme.unit else @floor((self.core.height - state.lineHeight()) / 2);
+            siv.setLayout(txn, self.editor, .{
+                .padding = .{
+                    .start = self.textStart(),
+                    .end = if (self.clear_button) theme.unit else 0.75 * theme.pad,
+                    .top = top,
+                },
+                .min_height = self.core.height,
+                .align_x = .stretch,
+                .align_y = .start,
+            });
+            siv.setSemantics(txn, self.editor, .{ .role = .text_input, .label = self.core.label, .flags = .{ .focusable = !self.core.disabled, .disabled = self.core.disabled } });
+        }
+    }
 
-        const line: Rect = .{ .x = 0, .y = 0, .w = w, .h = if (self.multiline) theme.unit else self.core.height };
-        if (self.icon != .none) {
-            ctx.icon(self.icon, .{ .x = 0, .y = 0, .w = theme.unit, .h = line.h }, colors.text.opacity(0.8));
-        }
-        if (self.empty and self.placeholder.len > 0) {
-            const x = self.textStart();
-            ctx.text(.{ .x = x, .y = line.y, .w = w - x - theme.pad, .h = line.h }, self.placeholder, colors.text.opacity(0.5), .left);
-        }
-        if (self.clear_button and !self.empty) {
-            ctx.icon(.panel_close, self.clearRect(w), colors.text.opacity(if (self.hover_clear) 1.0 else 0.6));
-        }
+    /// The accessible name.
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(TextField, user_data);
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        self.apply(txn);
+    }
+
+    fn setIcon(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(TextField, user_data);
+        self.icon = icons.fromName(widget.argText(ptr, len)) orelse return siv.txnFail(txn, .error_invalid_argument);
+        self.apply(txn);
     }
 
     fn textStart(self: *const TextField) f32 {
@@ -88,6 +109,24 @@ const TextField = struct {
 
     fn redraw(self: *TextField, window: siv.Window) void {
         self.core.redraw(window);
+    }
+
+    /// The icon, the placeholder and the clear button, each on the first
+    /// line as Blender draws them.
+    fn buildContent(self: *TextField, txn: siv.Txn) void {
+        const base = self.face.base;
+        const line_h = theme.unit;
+        const icon_pad = 0.5 * (line_h - theme.icon_size);
+        self.icon_node = face.icon(txn, base);
+        siv.setDefaultLayout(txn, self.icon_node, .{ .padding = .{ .start = icon_pad, .end = icon_pad, .top = icon_pad } });
+        self.placeholder_node = face.textGrow(txn, base, self.placeholder);
+        const text_top = @floor((line_h - state.lineHeight()) / 2);
+        siv.setDefaultLayout(txn, self.placeholder_node, .{ .grow = 1, .shrink = 1, .padding = .{ .end = theme.pad, .top = text_top } });
+        if (self.clear_button) {
+            self.clear_node = face.icon(txn, base);
+            const top = @round(0.5 * (self.core.height - theme.icon_size));
+            siv.setDefaultLayout(txn, self.clear_node, .{ .padding = .{ .start = icon_pad, .end = icon_pad, .top = top } });
+        }
     }
 
     fn report(self: *TextField, text: []const u8) void {
@@ -160,7 +199,7 @@ const TextField = struct {
                     siv.setText(txn, self.editor, "");
                     self.empty = true;
                     self.hover_clear = false;
-                    siv.invalidate(txn, self.core.node);
+                    self.apply(txn);
                     siv.txnCommit(txn) catch {};
                     self.report("");
                     siv.nodeFocus(self.editor) catch {};
@@ -179,8 +218,7 @@ const TextField = struct {
     fn setDisabled(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, value: bool) callconv(.c) void {
         const self = widget.cast(TextField, user_data);
         self.core.disabled = value;
-        siv.setSemantics(txn, self.editor, .{ .role = .text_input, .label = self.core.label, .flags = .{ .focusable = !value, .disabled = value } });
-        siv.invalidate(txn, self.core.node);
+        self.apply(txn);
     }
 };
 
@@ -190,7 +228,10 @@ pub fn textField(txn: siv.Txn, parent: siv.Node, opts: TextFieldOptions) siv.Nod
         siv.txnFail(txn, .error_invalid_argument);
         return .null;
     };
-    const self = widget.leaf(TextField, txn, parent, both, 5 * theme.unit, TextField.drawFn, .{ .stacked = true, .interactive = false }) orelse return .null;
+    const self = face.leaf(TextField, txn, parent, both, 5 * theme.unit, .{
+        .flex = .{ .axis = .row, .align_items = .start },
+        .interactive = false,
+    }) orelse return .null;
     self.placeholder = self.core.label[opts.label.len..];
     self.core.label = self.core.label[0..opts.label.len];
     self.icon = opts.icon;
@@ -200,6 +241,7 @@ pub fn textField(txn: siv.Txn, parent: siv.Node, opts: TextFieldOptions) siv.Nod
     self.core.disabled = opts.disabled;
     const line_h = state.lineHeight();
     if (self.multiline) self.core.height = @as(f32, @floatFromInt(opts.lines)) * line_h + 0.4 * theme.unit;
+    self.buildContent(txn);
 
     const root = self.core.root;
     const ed = siv.editor(txn, root, .{ .multiline = self.multiline, .masked = opts.masked });
@@ -212,25 +254,20 @@ pub fn textField(txn: siv.Txn, parent: siv.Node, opts: TextFieldOptions) siv.Nod
         .color_token = .view_fg,
         .flags = .{ .no_wrap = !self.multiline },
     });
-    const top = if (self.multiline) 0.2 * theme.unit else @floor((self.core.height - line_h) / 2);
-    siv.setLayout(txn, ed, .{
-        .padding = .{
-            .start = self.textStart(),
-            .end = if (opts.clear_button) theme.unit else 0.75 * theme.pad,
-            .top = top,
-        },
-        .min_height = self.core.height,
-        .align_x = .stretch,
-        .align_y = .start,
-    });
     siv.setVisual(txn, ed, .{ .flags = .{ .no_focus_ring = true } });
-    siv.setSemantics(txn, ed, .{ .role = .text_input, .label = self.core.label, .flags = .{ .focusable = !opts.disabled, .disabled = opts.disabled } });
     siv.on(txn, ed, .change, TextField.onEditChange, null, self);
     siv.on(txn, ed, .focus, TextField.onEditFocus, null, self);
     siv.on(txn, ed, .key, TextField.onEditKey, null, self);
     siv.onDefault(txn, root, .pointer, TextField.onPointer, null, self);
     siv.setCursor(txn, root, .text);
-    siv.setWidget(txn, root, .{ .user_data = self, .focus = TextField.focusNode, .set_disabled = TextField.setDisabled });
+    siv.setWidget(txn, root, .{
+        .user_data = self,
+        .set_label = TextField.setLabel,
+        .set_icon = TextField.setIcon,
+        .set_disabled = TextField.setDisabled,
+        .focus = TextField.focusNode,
+    });
+    self.apply(txn);
     return root;
 }
 
@@ -245,8 +282,7 @@ pub fn searchField(txn: siv.Txn, parent: siv.Node, opts: TextFieldOptions) siv.N
 }
 
 fn fieldOf(root: siv.Node) ?*TextField {
-    // The state lives on the canvas, the root's first child.
-    return widget.get(TextField, siv.nodeGetRelated(root, .first_child));
+    return widget.get(TextField, root);
 }
 
 /// Copies the field's text into `buf` and returns it.
@@ -264,5 +300,5 @@ pub fn setFieldText(txn: siv.Txn, field: siv.Node, text: []const u8) void {
     };
     siv.setText(txn, self.editor, text);
     self.empty = text.len == 0;
-    siv.invalidate(txn, self.core.node);
+    self.apply(txn);
 }

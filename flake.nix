@@ -1,5 +1,5 @@
 {
-  description = "bw-siv: Blender's widgets for siv";
+  description = "bevel: Blender-style widgets for siv";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 

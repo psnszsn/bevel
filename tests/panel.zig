@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const siv = @import("siv");
-const bws = @import("bws");
+const bevel = @import("bevel");
 const h = @import("harness.zig");
 
 test "panel: clicking the header hides and shows the body" {
@@ -10,9 +10,9 @@ test "panel: clicking the header hides and shows the body" {
     defer t.deinit();
     var rec: h.Recorder = .{};
     const txn = try siv.txnBegin(t.window);
-    const p = bws.panel(txn, t.page, "Transform", .{});
-    _ = bws.button(txn, p.body, "Apply", .{});
-    siv.on(txn, p.root, .change, h.Recorder.handler, null, &rec);
+    const p = bevel.panel(txn, t.page, .{ .label = "Transform" });
+    _ = bevel.button(txn, siv.widgetGetPart(p, .content, 0), .{ .label = "Apply" });
+    siv.on(txn, p, .change, h.Recorder.handler, null, &rec);
     try siv.txnCommit(txn);
     try t.settle();
 
@@ -25,7 +25,7 @@ test "panel: clicking the header hides and shows the body" {
 
     try t.click(.button, "Transform");
     _ = try t.find(.button, "Apply");
-    try std.testing.expectEqual(1, try siv.widgetGetValue(p.root));
+    try std.testing.expectEqual(1, try siv.widgetGetValue(p));
 }
 
 test "tabs: clicking a tab selects it and reports its index" {
@@ -33,7 +33,7 @@ test "tabs: clicking a tab selects it and reports its index" {
     defer t.deinit();
     var rec: h.Recorder = .{};
     const txn = try siv.txnBegin(t.window);
-    const tabs = bws.tabRow(txn, t.page, &.{ "Layout", "Shading" }, .{ .label = "Workspace" });
+    const tabs = bevel.tabRow(txn, t.page, .{ .labels = &.{ "Layout", "Shading" }, .label = "Workspace" });
     siv.on(txn, tabs, .change, h.Recorder.handler, null, &rec);
     try siv.txnCommit(txn);
     try t.settle();
@@ -51,11 +51,11 @@ test "list: a click selects, arrows move, a double click opens" {
     defer t.deinit();
     var sel: h.Recorder = .{};
     const txn = try siv.txnBegin(t.window);
-    const list = bws.listBox(txn, t.page, .{ .label = "Slots" });
-    _ = bws.listItem(txn, list.content, "Steel", .{ .id = 10 });
-    _ = bws.listItem(txn, list.content, "Glass", .{ .id = 11 });
-    _ = bws.listItem(txn, list.content, "Rubber", .{ .id = 12 });
-    siv.on(txn, list.root, .select, h.Recorder.handler, null, &sel);
+    const list = bevel.listBox(txn, t.page, .{ .label = "Slots" });
+    _ = bevel.listItem(txn, siv.widgetGetPart(list, .content, 0), .{ .label = "Steel", .id = 10 });
+    _ = bevel.listItem(txn, siv.widgetGetPart(list, .content, 0), .{ .label = "Glass", .id = 11 });
+    _ = bevel.listItem(txn, siv.widgetGetPart(list, .content, 0), .{ .label = "Rubber", .id = 12 });
+    siv.on(txn, list, .select, h.Recorder.handler, null, &sel);
     try siv.txnCommit(txn);
     try t.settle();
 
@@ -81,11 +81,11 @@ test "tree: the arrow hides and shows children, arrows skip hidden rows" {
     defer t.deinit();
     var sel: h.Recorder = .{};
     const txn = try siv.txnBegin(t.window);
-    const list = bws.listBox(txn, t.page, .{ .label = "Scene", .rows = 6 });
-    const coll = bws.treeItem(txn, list.content, "Collection", .{ .id = 1 });
-    _ = bws.listItem(txn, coll.children, "Cube", .{ .id = 2 });
-    _ = bws.listItem(txn, list.content, "World", .{ .id = 3 });
-    siv.on(txn, list.root, .select, h.Recorder.handler, null, &sel);
+    const list = bevel.listBox(txn, t.page, .{ .label = "Scene", .rows = 6 });
+    const coll = bevel.treeItem(txn, siv.widgetGetPart(list, .content, 0), .{ .label = "Collection", .id = 1 });
+    _ = bevel.listItem(txn, siv.widgetGetPart(coll, .content, 0), .{ .label = "Cube", .id = 2 });
+    _ = bevel.listItem(txn, siv.widgetGetPart(list, .content, 0), .{ .label = "World", .id = 3 });
+    siv.on(txn, list, .select, h.Recorder.handler, null, &sel);
     try siv.txnCommit(txn);
     try t.settle();
 
@@ -105,4 +105,50 @@ test "tree: the arrow hides and shows children, arrows skip hidden rows" {
     try std.testing.expectEqual(1, sel.index);
     try t.key(.down);
     try std.testing.expectEqual(3, sel.index);
+}
+
+test "generic widget calls: panel title and disabling, tab labels, list parts" {
+    var t = try h.Harness.init();
+    defer t.deinit();
+    var txn = try siv.txnBegin(t.window);
+    const p = bevel.panel(txn, t.page, .{ .label = "Transform" });
+    _ = bevel.button(txn, siv.widgetGetPart(p, .content, 0), .{ .label = "Apply" });
+    const tabs = bevel.tabRow(txn, t.page, .{ .labels = &.{ "Layout", "Shading" } });
+    const list = bevel.listBox(txn, t.page, .{ .label = "Scene" });
+    const coll = bevel.treeItem(txn, siv.widgetGetPart(list, .content, 0), .{ .label = "Collection", .id = 1 });
+    _ = bevel.listItem(txn, siv.widgetGetPart(coll, .content, 0), .{ .label = "Cube", .id = 2 });
+    try siv.txnCommit(txn);
+    try t.settle();
+    try std.testing.expectEqual(siv.Node.null, siv.widgetGetPart(tabs, .tab, 2));
+
+    txn = try siv.txnBegin(t.window);
+    siv.widgetSetLabel(txn, p, "Location");
+    siv.widgetSetLabel(txn, siv.widgetGetPart(tabs, .tab, 1), "Modeling");
+    siv.widgetSetLabel(txn, coll, "Objects");
+    try siv.txnCommit(txn);
+    try t.settle();
+    _ = try t.find(.tab, "Modeling");
+    _ = try t.find(.tree_item, "Objects");
+    _ = try t.find(.tree_item, "Cube");
+
+    // A disabled panel does not close.
+    txn = try siv.txnBegin(t.window);
+    siv.widgetSetDisabled(txn, p, true);
+    try siv.txnCommit(txn);
+    try t.settle();
+    try t.click(.button, "Location");
+    try std.testing.expectEqual(1, try siv.widgetGetValue(p));
+    _ = try t.find(.button, "Apply");
+}
+
+test "list: a row whose label and detail are too long fails the transaction" {
+    var t = try h.Harness.init();
+    defer t.deinit();
+    var txn = try siv.txnBegin(t.window);
+    const list = bevel.listBox(txn, t.page, .{ .label = "Files" });
+    try siv.txnCommit(txn);
+    const long: [300]u8 = @splat('x');
+    txn = try siv.txnBegin(t.window);
+    _ = bevel.listItem(txn, siv.widgetGetPart(list, .content, 0), .{ .label = &long, .detail = &long });
+    try std.testing.expectError(error.InvalidArgument, siv.txnCommit(txn));
 }

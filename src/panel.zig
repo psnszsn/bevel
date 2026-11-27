@@ -15,8 +15,10 @@ const theme = @import("theme.zig");
 const state = @import("state.zig");
 const widget = @import("widget.zig");
 const icons = @import("icons.zig");
+const face = @import("face.zig");
 
 const Core = widget.Core;
+const Face = face.Face;
 const Rect = draw.Rect;
 const Ctx = draw.Ctx;
 
@@ -28,82 +30,85 @@ fn panelRadius() f32 {
 // Panel
 
 pub const PanelOptions = struct {
+    /// The title in the header.
+    label: []const u8 = "",
     icon: icons.Icon = .none,
     open: bool = true,
     /// A panel nested in another panel: no header background or grip.
     sub: bool = false,
-};
-
-pub const Panel = struct {
-    /// The whole panel.  Reports `change` with 1 when opened, 0 when closed.
-    root: siv.Node = .null,
-    /// A column to add the panel's widgets to.
-    body: siv.Node = .null,
+    /// The header cannot be clicked open or closed.
+    disabled: bool = false,
 };
 
 const header_h: f32 = 1.2 * theme.unit;
 
 const PanelState = struct {
     core: Core = .{},
+    face: Face = .{},
     opts: PanelOptions = .{},
     open: bool = true,
     root: siv.Node = .null,
     body_stack: siv.Node = .null,
-    back: siv.Node = .null,
+    body: siv.Node = .null,
+    chevron: siv.Node = .null,
+    icon: siv.Node = .null,
+    text: siv.Node = .null,
+    grip: siv.Node = .null,
 
-    fn apply(self: *PanelState, txn: siv.Txn) void {
+    /// The grip at the header's end, and the room it takes.
+    const grip_w: f32 = 1.15 * theme.unit;
+
+    fn textColor(self: *const PanelState) draw.Color {
+        if (self.core.disabled) return state.theme.text.opacity(0.5);
+        return if (self.core.hover) state.theme.text_hi else state.theme.text;
+    }
+
+    pub fn apply(self: *PanelState, txn: siv.Txn) void {
         widget.semantics(txn, &self.core, .button, .{ .expanded = if (self.open) .on else .off, .flags = .{ .focusable = true } });
+        siv.setSemantics(txn, self.body, .{ .role = .group, .label = self.core.label });
         siv.setHidden(txn, self.body_stack, !self.open);
-        siv.invalidate(txn, self.core.node);
+        const t = &state.theme;
+        var header_color = t.panel_header;
+        if (self.core.hover and !self.core.disabled) header_color = draw.shade(header_color, 6);
+        // The outline around header and body is the panel's (`outlineLook`).
+        face.style(txn, &self.core, self.face, .{
+            .colors = t.regular,
+            .fill = !self.opts.sub,
+            .fill_color = header_color,
+            .outline = false,
+            .corners = if (self.open) .top else .all,
+            .radius = panelRadius(),
+            .padding = .{ .start = 0.25 * theme.unit, .end = if (self.opts.sub) 0 else grip_w - theme.icon_size },
+        });
+        const color = self.textColor();
+        face.setTextColor(txn, self.text, color, .left);
+        face.setIcon(txn, self.icon, self.opts.icon, color);
+        face.setIcon(txn, self.grip, if (self.opts.sub) .none else .grip, t.text.opacity(0.5));
+        siv.invalidate(txn, self.chevron);
     }
 
-    fn drawHeader(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
+    fn drawChevron(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
         const self = widget.cast(PanelState, user_data);
-        const ctx: Ctx = .{ .d = d };
-        const t = &state.theme;
-        const rad = panelRadius();
-        const r: Rect = .{ .x = 0, .y = 0, .w = w, .h = h };
-        if (!self.opts.sub) {
-            var header_color = t.panel_header;
-            if (self.core.hover) header_color = draw.shade(header_color, 6);
-            ctx.fillRound(r, rad, if (self.open) .top else .all, header_color);
-            // The outline runs around header and body together; here an
-            // open panel's lower edge is clipped away.
-            const or_: Rect = .{ .x = 0.5, .y = 0.5, .w = w - 1, .h = if (self.open) h + rad + 2 else h - 1 };
-            ctx.strokeRound(or_, rad, .all, t.panel_outline, 1);
-        }
-        const text_color = if (self.core.hover) t.text_hi else t.text;
-        var x: f32 = 0.25 * theme.unit;
-        ctx.chevron(.{ .x = x + 0.4 * theme.unit, .y = h / 2 }, 0.45 * theme.unit, if (self.open) .bottom else .right, text_color.opacity(0.8));
-        x += theme.unit;
-        if (self.opts.icon != .none) {
-            ctx.icon(self.opts.icon, .{ .x = x, .y = 0, .w = theme.icon_size, .h = h }, text_color);
-            x += theme.icon_size + 0.5 * theme.pad;
-        }
-        const grip_w: f32 = if (self.opts.sub) 0 else 1.15 * theme.unit;
-        ctx.text(.{ .x = x, .y = 0, .w = @max(0, w - x - grip_w), .h = h }, self.core.label, text_color, .left);
-        if (!self.opts.sub) {
-            ctx.icon(.grip, .{ .x = w - grip_w, .y = 0, .w = theme.icon_size, .h = h }, t.text.opacity(0.5));
-        }
+        const c: draw.Point = .{ .x = w / 2, .y = h / 2 };
+        (Ctx{ .d = d }).chevron(c, 0.45 * theme.unit, if (self.open) .bottom else .right, self.textColor().opacity(0.8));
     }
 
-    fn drawBack(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        const self = widget.cast(PanelState, user_data);
-        const ctx: Ctx = .{ .d = d };
-        const t = &state.theme;
-        const rad = panelRadius();
-        if (self.opts.sub) {
-            const pad = 0.25 * theme.unit;
-            ctx.fillRound(.{ .x = pad, .y = 0, .w = w - 2 * pad, .h = h - pad }, rad, .bottom, t.panel_sub_back);
-            return;
-        }
-        ctx.fillRound(.{ .x = 0, .y = 0, .w = w, .h = h }, rad, .bottom, t.panel_back);
-        // The rest of the outline the header began.
-        ctx.strokeRound(.{ .x = 0.5, .y = -rad - 2, .w = w - 1, .h = h + rad + 1.5 }, rad, .all, t.panel_outline, 1);
+    fn backLook() siv.VisualDesc.Options {
+        return .{ .background = state.theme.panel_back.toSiv(), .radius = draw.Corners.bottom.visual(panelRadius()) };
+    }
+
+    fn subBackLook() siv.VisualDesc.Options {
+        return .{ .background = state.theme.panel_sub_back.toSiv(), .radius = draw.Corners.bottom.visual(panelRadius()) };
+    }
+
+    /// One outline around header and body, over both.
+    fn outlineLook() siv.VisualDesc.Options {
+        return .{ .border_color = state.theme.panel_outline.toSiv(), .border_width = 1, .radius = draw.Corners.all.visual(panelRadius()) };
     }
 
     fn onActivate(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
         const self = widget.cast(PanelState, user_data);
+        if (self.core.disabled) return .pass;
         const txn = siv.txnBegin(e.window) catch return .pass;
         self.open = !self.open;
         self.apply(txn);
@@ -121,56 +126,102 @@ const PanelState = struct {
     fn getValue(user_data: ?*anyopaque, _: siv.Node) callconv(.c) f64 {
         return if (widget.cast(PanelState, user_data).open) 1 else 0;
     }
+
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(PanelState, user_data);
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        face.setText(txn, self.text, self.core.label);
+        self.apply(txn);
+    }
+
+    fn setIcon(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(PanelState, user_data);
+        self.opts.icon = icons.fromName(widget.argText(ptr, len)) orelse return siv.txnFail(txn, .error_invalid_argument);
+        self.apply(txn);
+    }
+
+    fn setDisabled(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, value: bool) callconv(.c) void {
+        const self = widget.cast(PanelState, user_data);
+        self.core.disabled = value;
+        self.apply(txn);
+    }
+
+    /// `.content`: the column to add the panel's widgets to.
+    fn getPart(user_data: ?*anyopaque, _: siv.Node, part: siv.WidgetPart, _: u32) callconv(.c) siv.Node {
+        const self = widget.cast(PanelState, user_data);
+        return if (part == .content) self.body else .null;
+    }
 };
 
 /// A titled group of widgets that collapses when its header is clicked.
-pub fn panel(txn: siv.Txn, parent: siv.Node, title: []const u8, opts: PanelOptions) Panel {
-    const root = siv.flex(txn, parent, .{ .axis = .column, .align_items = .stretch });
-    if (root == .null) return .{};
+/// Reports `change` with 1 when opened, 0 when closed.  Add its widgets to
+/// `siv.widgetGetPart(panel, .content, 0)`.
+pub fn panel(txn: siv.Txn, parent: siv.Node, opts: PanelOptions) siv.Node {
+    const title = opts.label;
+    const root = siv.stack(txn, parent, .{ .align_x = .stretch, .align_y = .start });
+    if (root == .null) return .null;
     widget.rigid(txn, root);
-    const self = widget.leaf(PanelState, txn, root, title, 4 * theme.unit, PanelState.drawHeader, .{}) orelse return .{};
+    const column = siv.flex(txn, root, .{ .axis = .column, .align_items = .stretch });
+    // The header: chevron, icon, title and grip, half a pad apart.
+    const self = face.leaf(PanelState, txn, column, title, 4 * theme.unit, .{
+        .flex = .{ .axis = .row, .align_items = .center, .gap = 0.5 * theme.pad },
+    }) orelse return .null;
     self.opts = opts;
     self.open = opts.open;
     self.root = root;
+    self.core.disabled = opts.disabled;
     self.core.height = header_h;
     self.core.emboss = false;
+    const base = self.face.base;
+    self.chevron = face.glyph(txn, base, theme.icon_size, header_h, PanelState.drawChevron, self);
+    self.icon = face.icon(txn, base);
+    self.text = face.textGrow(txn, base, title);
+    if (!opts.sub) self.grip = face.icon(txn, base);
 
-    self.body_stack = siv.stack(txn, root, .{ .align_x = .stretch, .align_y = .stretch });
+    self.body_stack = siv.stack(txn, column, .{ .align_x = .stretch, .align_y = .stretch });
     widget.rigid(txn, self.body_stack);
-    self.back = siv.canvas(txn, self.body_stack, .{ .user_data = self, .draw = PanelState.drawBack });
-    siv.setSemantics(txn, self.back, .{ .role = .none });
+    if (opts.sub) {
+        const pad = 0.25 * theme.unit;
+        _ = face.backdrop(txn, self.body_stack, .{ .inset_start = pad, .inset_end = pad, .inset_bottom = pad }, PanelState.subBackLook);
+    } else {
+        _ = face.backdrop(txn, self.body_stack, .{}, PanelState.backLook);
+    }
     const body = siv.flex(txn, self.body_stack, .{ .axis = .column, .gap = 1, .align_items = .stretch });
-    const l = widget.create(widget.Layout, txn, body, "") orelse return .{};
+    self.body = body;
+    const l = widget.create(widget.Layout, txn, body, "") orelse return .null;
     l.axis = .column;
     const side: f32 = if (opts.sub) 0.5 * theme.unit else 0.4 * theme.unit;
     siv.setLayout(txn, body, .{ .padding = .{ .start = side, .end = side, .top = 0.2 * theme.unit, .bottom = 0.35 * theme.unit } });
-    siv.setSemantics(txn, body, .{ .role = .group, .label = title });
+    if (!opts.sub) _ = face.backdrop(txn, root, .{}, PanelState.outlineLook);
 
     siv.onDefault(txn, self.core.node, .activate, PanelState.onActivate, null, self);
-    siv.setWidget(txn, root, .{ .user_data = self, .set_value = PanelState.setValue, .get_value = PanelState.getValue });
+    siv.setWidget(txn, root, .{
+        .user_data = self,
+        .set_label = PanelState.setLabel,
+        .set_icon = PanelState.setIcon,
+        .set_disabled = PanelState.setDisabled,
+        .set_value = PanelState.setValue,
+        .get_value = PanelState.getValue,
+        .get_part = PanelState.getPart,
+    });
     self.apply(txn);
-    return .{ .root = root, .body = body };
+    return root;
 }
 
 // ---------------------------------------------------------------------------
 // Box
 
-const BoxState = struct {
-    core: Core = .{},
-
-    fn drawBack(_: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        const colors = state.theme.box;
-        var base: draw.Base = .init(.{ .x = 0, .y = 0, .w = w, .h = h - 1 }, colors.radius(), .all);
-        base.draw(.{ .d = d }, colors);
-    }
-};
+/// A box's and a list's frame: a widget base in the box colours, with the
+/// emboss line in the last pixel.
+fn boxLook() siv.VisualDesc.Options {
+    return face.baseVisual(state.theme.box, .all, true);
+}
 
 /// A framed group (Blender's `layout.box()`).  Returns the column inside.
 pub fn box(txn: siv.Txn, parent: siv.Node) siv.Node {
     const outer = siv.stack(txn, parent, .{ .align_x = .stretch, .align_y = .stretch });
     widget.rigid(txn, outer);
-    const back = siv.canvas(txn, outer, .{ .draw = BoxState.drawBack });
-    siv.setSemantics(txn, back, .{ .role = .none });
+    _ = face.backdrop(txn, outer, .{ .inset_bottom = 1 }, boxLook);
     const body = siv.flex(txn, outer, .{ .axis = .column, .gap = 1, .align_items = .stretch });
     const l = widget.create(widget.Layout, txn, body, "") orelse return .null;
     l.axis = .column;
@@ -183,8 +234,12 @@ pub fn box(txn: siv.Txn, parent: siv.Node) siv.Node {
 // Tabs
 
 pub const TabsOptions = struct {
+    /// The tabs' labels.  Borrowed for the build only.
+    labels: []const []const u8,
     selected: u32 = 0,
+    /// The accessible name of the row.
     label: []const u8 = "",
+    disabled: bool = false,
 };
 
 const Tabs = struct {
@@ -192,9 +247,8 @@ const Tabs = struct {
     selected: u32 = 0,
     count: u32 = 0,
 
-    fn drawBack(_: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        const ctx: Ctx = .{ .d = d };
-        ctx.fillRect(.{ .x = 0, .y = 0, .w = w, .h = h }, state.theme.tabs_bg);
+    fn backLook() siv.VisualDesc.Options {
+        return .{ .background = state.theme.tabs_bg.toSiv() };
     }
 
     fn itemAt(self: *const Tabs, index: u32) siv.Node {
@@ -205,20 +259,15 @@ const Tabs = struct {
     }
 
     fn apply(self: *Tabs, txn: siv.Txn) void {
+        siv.setSemantics(txn, self.core.node, .{ .role = .tab_list, .label = self.core.label, .flags = .{ .disabled = self.core.disabled } });
         var n = siv.nodeGetRelated(self.core.node, .first_child);
-        var i: u32 = 0;
-        while (n != .null) : (i += 1) {
-            if (widget.get(Tab, n)) |tab| {
-                const on = i == self.selected;
-                widget.semantics(txn, &tab.core, .tab, .{ .selected = if (on) .on else .off, .position = i + 1, .set_size = self.count, .flags = .{ .focusable = on } });
-                siv.invalidate(txn, n);
-            }
-            n = siv.nodeGetRelated(n, .next);
+        while (n != .null) : (n = siv.nodeGetRelated(n, .next)) {
+            if (widget.get(Tab, n)) |tab| tab.apply(txn);
         }
     }
 
     fn choose(self: *Tabs, window: siv.Window, index: u32, focus: bool) void {
-        if (index >= self.count or index == self.selected) return;
+        if (self.core.disabled or index >= self.count or index == self.selected) return;
         const txn = siv.txnBegin(window) catch return;
         self.selected = index;
         self.apply(txn);
@@ -253,25 +302,53 @@ const Tabs = struct {
     fn getValue(user_data: ?*anyopaque, _: siv.Node) callconv(.c) f64 {
         return @floatFromInt(widget.cast(Tabs, user_data).selected);
     }
+
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(Tabs, user_data);
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        self.apply(txn);
+    }
+
+    fn setDisabled(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, value: bool) callconv(.c) void {
+        const self = widget.cast(Tabs, user_data);
+        self.core.disabled = value;
+        self.apply(txn);
+    }
+
+    /// `.tab`: the tab at `index`, to relabel it (`siv.widgetSetLabel`).
+    fn getPart(user_data: ?*anyopaque, _: siv.Node, part: siv.WidgetPart, index: u32) callconv(.c) siv.Node {
+        const self = widget.cast(Tabs, user_data);
+        if (part != .tab or index >= self.count) return .null;
+        return self.itemAt(index);
+    }
 };
 
 const Tab = struct {
     core: Core = .{},
+    face: Face = .{},
     index: u32 = 0,
+    text: siv.Node = .null,
 
     fn tabs(node: siv.Node) ?*Tabs {
         return widget.get(Tabs, siv.nodeGetRelated(node, .parent));
     }
 
-    fn drawFn(user_data: ?*anyopaque, node: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        const self = widget.cast(Tab, user_data);
-        const group = tabs(node) orelse return;
+    pub fn apply(self: *Tab, txn: siv.Txn) void {
+        const group = tabs(self.core.node) orelse return;
         const selected = group.selected == self.index;
-        const colors = draw.widgetState(state.theme.tab, .{ .select = selected, .hover = self.core.hover and !selected });
-        var base: draw.Base = .init(.{ .x = 0, .y = 0, .w = w, .h = h }, colors.radius(), .top);
-        base.emboss = false;
-        base.draw(.{ .d = d }, colors);
-        (Ctx{ .d = d }).text(.{ .x = theme.pad, .y = 0, .w = w - 2 * theme.pad, .h = h }, self.core.label, colors.text, .center);
+        self.core.disabled = group.core.disabled;
+        self.core.min_w = state.textWidth(self.core.label) + 2 * theme.unit;
+        widget.semantics(txn, &self.core, .tab, .{ .selected = if (selected) .on else .off, .position = self.index + 1, .set_size = group.count, .flags = .{ .focusable = selected } });
+        const colors = draw.widgetState(state.theme.tab, .{ .select = selected, .hover = self.core.hover and !selected, .disabled = self.core.disabled });
+        face.style(txn, &self.core, self.face, .{ .colors = colors, .corners = .top, .padding = .{ .start = theme.pad, .end = theme.pad } });
+        face.setTextColor(txn, self.text, colors.text, .center);
+    }
+
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(Tab, user_data);
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        face.setText(txn, self.text, self.core.label);
+        self.apply(txn);
     }
 
     fn onPointer(user_data: ?*anyopaque, node: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
@@ -285,32 +362,40 @@ const Tab = struct {
 };
 
 /// A row of tabs along the top of a region.  Reports `change` with the
-/// tab's index.
-pub fn tabRow(txn: siv.Txn, parent: siv.Node, labels: []const []const u8, opts: TabsOptions) siv.Node {
+/// tab's index.  `siv.widgetGetPart` with `.tab` gives a tab's node.
+pub fn tabRow(txn: siv.Txn, parent: siv.Node, opts: TabsOptions) siv.Node {
+    const labels = opts.labels;
     if (labels.len == 0 or opts.selected >= labels.len) {
         siv.txnFail(txn, .error_invalid_argument);
         return .null;
     }
     const outer = siv.stack(txn, parent, .{ .align_x = .stretch, .align_y = .stretch });
     widget.rigid(txn, outer);
-    const back = siv.canvas(txn, outer, .{ .draw = Tabs.drawBack });
-    siv.setSemantics(txn, back, .{ .role = .none });
+    _ = face.backdrop(txn, outer, .{}, Tabs.backLook);
     const row = siv.flex(txn, outer, .{ .axis = .row, .gap = 1, .align_items = .end });
     siv.setLayout(txn, row, .{ .padding = .{ .start = 4, .end = 4, .top = 3 } });
     const self = widget.create(Tabs, txn, row, opts.label) orelse return .null;
     self.core.root = outer;
     self.selected = opts.selected;
     self.count = @intCast(labels.len);
-    siv.setSemantics(txn, row, .{ .role = .tab_list, .label = opts.label });
+    self.core.disabled = opts.disabled;
     siv.onDefault(txn, row, .key, Tabs.onKey, null, self);
-    siv.setWidget(txn, outer, .{ .user_data = self, .set_value = Tabs.setValue, .get_value = Tabs.getValue });
+    siv.setWidget(txn, outer, .{
+        .user_data = self,
+        .set_label = Tabs.setLabel,
+        .set_disabled = Tabs.setDisabled,
+        .set_value = Tabs.setValue,
+        .get_value = Tabs.getValue,
+        .get_part = Tabs.getPart,
+    });
     for (labels, 0..) |text, i| {
-        const tab = widget.leaf(Tab, txn, row, text, state.textWidth(text) + 2 * theme.unit, Tab.drawFn, .{}) orelse return .null;
+        const tab = face.leaf(Tab, txn, row, text, 0, .{}) orelse return .null;
         tab.index = @intCast(i);
         tab.core.height = 1.25 * theme.unit;
         tab.core.emboss = false;
-        siv.setDefaultLayout(txn, tab.core.node, .{ .width = .{ .unit = .px, .value = tab.core.min_w } });
+        tab.text = face.textGrow(txn, tab.face.base, text);
         siv.onDefault(txn, tab.core.node, .pointer, Tab.onPointer, null, tab);
+        siv.setWidget(txn, tab.core.node, .{ .user_data = tab, .set_label = Tab.setLabel });
     }
     self.apply(txn);
     return outer;
@@ -328,26 +413,11 @@ pub const ListOptions = struct {
     selected: ?u32 = null,
 };
 
-pub const List = struct {
-    /// The framed list.  Reports `select` with the chosen item's id; the
-    /// event's `clicks` is 2 when the item was double clicked or Enter was
-    /// pressed on it, to open it.
-    root: siv.Node = .null,
-    /// Add `listItem`s and `treeItem`s here.
-    content: siv.Node = .null,
-};
-
 const ListState = struct {
     core: Core = .{},
     root: siv.Node = .null,
     selected: ?u32 = null,
     selected_node: siv.Node = .null,
-
-    fn drawBack(_: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        const colors = state.theme.box;
-        var base: draw.Base = .init(.{ .x = 0, .y = 0, .w = w, .h = h - 1 }, colors.radius(), .all);
-        base.draw(.{ .d = d }, colors);
-    }
 
     /// The list a row belongs to: the nearest ancestor that is one.
     fn of(node: siv.Node) ?*ListState {
@@ -369,6 +439,18 @@ const ListState = struct {
         item.applySelected(txn, true);
         siv.txnCommit(txn) catch return;
         _ = siv.nodeEmit(self.root, .{ .type = .select, .index = item.id, .target = self.root }) catch {};
+    }
+
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(ListState, user_data);
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        siv.setSemantics(txn, self.core.node, .{ .role = .list, .label = self.core.label });
+    }
+
+    /// `.content`: the column to add rows to.
+    fn getPart(user_data: ?*anyopaque, _: siv.Node, part: siv.WidgetPart, _: u32) callconv(.c) siv.Node {
+        const self = widget.cast(ListState, user_data);
+        return if (part == .content) self.core.node else .null;
     }
 
     fn activate(self: *ListState, item: *const ListItem) void {
@@ -438,28 +520,32 @@ fn prevInTree(n: siv.Node, top: siv.Node) siv.Node {
     }
 }
 
-/// A framed, scrolling list (Blender's UIList).
-pub fn listBox(txn: siv.Txn, parent: siv.Node, opts: ListOptions) List {
+/// A framed, scrolling list (Blender's UIList).  Reports `select` with the
+/// chosen item's id; the event's `clicks` is 2 when the item was double
+/// clicked or Enter was pressed on it, to open it.  Add `listItem`s and
+/// `treeItem`s to `siv.widgetGetPart(list, .content, 0)`.
+pub fn listBox(txn: siv.Txn, parent: siv.Node, opts: ListOptions) siv.Node {
     const outer = siv.stack(txn, parent, .{ .align_x = .stretch, .align_y = .stretch });
-    if (outer == .null) return .{};
+    if (outer == .null) return .null;
     widget.rigid(txn, outer);
-    const back = siv.canvas(txn, outer, .{ .draw = ListState.drawBack });
-    siv.setSemantics(txn, back, .{ .role = .none });
+    _ = face.backdrop(txn, outer, .{ .inset_bottom = 1 }, boxLook);
     const scroller = siv.scroll(txn, outer, .vertical);
     siv.setLayout(txn, scroller, .{
         .height = .{ .unit = .px, .value = opts.rows * theme.unit + 6 },
         .padding = .{ .start = 3, .end = 3, .top = 3, .bottom = 4 },
     });
     const content = siv.flex(txn, scroller, .{ .axis = .column, .align_items = .stretch });
-    const self = widget.create(ListState, txn, content, opts.label) orelse return .{};
+    const self = widget.create(ListState, txn, content, opts.label) orelse return .null;
     self.root = outer;
     self.selected = opts.selected;
     siv.setSemantics(txn, content, .{ .role = .list, .label = opts.label });
     siv.onDefault(txn, content, .key, ListState.onKey, null, self);
-    return .{ .root = outer, .content = content };
+    siv.setWidget(txn, outer, .{ .user_data = self, .set_label = ListState.setLabel, .get_part = ListState.getPart });
+    return outer;
 }
 
 pub const ItemOptions = struct {
+    label: []const u8 = "",
     /// Reported as the list's `select` index.
     id: u32 = 0,
     icon: icons.Icon = .none,
@@ -470,15 +556,9 @@ pub const ItemOptions = struct {
     detail: []const u8 = "",
 };
 
-pub const TreeItem = struct {
-    /// The row.  Reports `change` with 1 when expanded, 0 when collapsed.
-    row: siv.Node = .null,
-    /// Add this item's child rows here.
-    children: siv.Node = .null,
-};
-
 const ListItem = struct {
     core: Core = .{},
+    face: Face = .{},
     id: u32 = 0,
     icon: icons.Icon = .none,
     depth: u32 = 0,
@@ -487,6 +567,10 @@ const ListItem = struct {
     children: siv.Node = .null,
     selected: bool = false,
     detail: []const u8 = "",
+    arrow: siv.Node = .null,
+    icon_node: siv.Node = .null,
+    text: siv.Node = .null,
+    detail_node: siv.Node = .null,
 
     const arrow_w: f32 = theme.unit * 0.8;
 
@@ -499,14 +583,69 @@ const ListItem = struct {
         self.apply(txn);
     }
 
-    fn apply(self: *ListItem, txn: siv.Txn) void {
+    fn colors(self: *const ListItem) theme.WidgetColors {
+        var c = draw.widgetState(state.theme.list_item, .{ .select = self.selected, .disabled = self.core.disabled });
+        if (self.core.hover and !self.selected and !self.core.disabled) {
+            c.inner = draw.blend3(c.inner, c.text, 0.2);
+            c.inner.a = 0x40;
+        }
+        return c;
+    }
+
+    pub fn apply(self: *ListItem, txn: siv.Txn) void {
         widget.semantics(txn, &self.core, if (self.expandable or self.depth > 0) .tree_item else .list_item, .{
             .selected = if (self.selected) .on else .off,
             .expanded = if (!self.expandable) .unset else if (self.expanded) .on else .off,
             .level = self.depth + 1,
             .flags = .{ .focusable = true },
         });
-        siv.invalidate(txn, self.core.node);
+        const icon_w: f32 = if (self.icon != .none) theme.unit else 0;
+        self.core.min_w = @as(f32, @floatFromInt(self.depth)) * theme.unit + arrow_w + icon_w + state.textWidth(self.core.label) + 2 * theme.pad;
+        const c = self.colors();
+        face.style(txn, &self.core, self.face, .{
+            .colors = c,
+            .outline = false,
+            .corners = .all,
+            .padding = .{ .start = self.indent(), .end = 0.5 * theme.pad },
+        });
+        face.setIcon(txn, self.icon_node, self.icon, c.text);
+        // Without an icon the label starts half a pad in.
+        siv.setDefaultLayout(txn, self.text, .{ .grow = 1, .shrink = 1, .padding = .{ .start = if (self.icon == .none) 0.5 * theme.pad else 0 } });
+        face.setTextColor(txn, self.text, c.text, .left);
+        face.setTextColor(txn, self.detail_node, c.text.opacity(0.6), .right);
+        if (self.arrow != .null) siv.invalidate(txn, self.arrow);
+    }
+
+    fn drawArrow(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
+        const self = widget.cast(ListItem, user_data);
+        if (!self.expandable) return;
+        const c: draw.Point = .{ .x = w / 2, .y = h / 2 };
+        (Ctx{ .d = d }).chevron(c, 0.4 * theme.unit, if (self.expanded) .bottom else .right, self.colors().text.opacity(0.8));
+    }
+
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(ListItem, user_data);
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        face.setText(txn, self.text, self.core.label);
+        self.apply(txn);
+    }
+
+    fn setIcon(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(ListItem, user_data);
+        self.icon = icons.fromName(widget.argText(ptr, len)) orelse return siv.txnFail(txn, .error_invalid_argument);
+        self.apply(txn);
+    }
+
+    fn setDisabled(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, value: bool) callconv(.c) void {
+        const self = widget.cast(ListItem, user_data);
+        self.core.disabled = value;
+        self.apply(txn);
+    }
+
+    /// Tree rows, `.content`: the column to add the row's children to.
+    fn getPart(user_data: ?*anyopaque, _: siv.Node, part: siv.WidgetPart, _: u32) callconv(.c) siv.Node {
+        const self = widget.cast(ListItem, user_data);
+        return if (part == .content) self.children else .null;
     }
 
     fn setExpanded(self: *ListItem, window: siv.Window, on: bool) void {
@@ -516,38 +655,6 @@ const ListItem = struct {
         self.apply(txn);
         siv.txnCommit(txn) catch return;
         widget.emitChange(self.core.node, if (on) 1 else 0, @intFromBool(on));
-    }
-
-    fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        const self = widget.cast(ListItem, user_data);
-        const ctx: Ctx = .{ .d = d };
-        var colors = draw.widgetState(state.theme.list_item, .{ .select = self.selected, .disabled = self.core.disabled });
-        if (self.core.hover and !self.selected and !self.core.disabled) {
-            colors.inner = draw.blend3(colors.inner, colors.text, 0.2);
-            colors.inner.a = 0x40;
-        }
-        var base: draw.Base = .init(.{ .x = 0, .y = 0, .w = w, .h = h }, colors.radius(), .all);
-        base.outline = false;
-        base.emboss = false;
-        base.draw(ctx, colors);
-        var x = self.indent();
-        if (self.expandable) {
-            ctx.chevron(.{ .x = x + 0.5 * arrow_w, .y = h / 2 }, 0.4 * theme.unit, if (self.expanded) .bottom else .right, colors.text.opacity(0.8));
-        }
-        if (self.expandable or self.depth > 0) x += arrow_w;
-        if (self.icon != .none) {
-            ctx.icon(self.icon, .{ .x = x, .y = 0, .w = theme.unit, .h = h }, colors.text);
-            x += theme.unit;
-        } else {
-            x += 0.5 * theme.pad;
-        }
-        var text_w = @max(0, w - x - 0.5 * theme.pad);
-        if (self.detail.len > 0) {
-            const dw = state.textWidth(self.detail) + theme.pad;
-            ctx.text(.{ .x = x, .y = 0, .w = text_w, .h = h }, self.detail, colors.text.opacity(0.6), .right);
-            text_w = @max(0, text_w - dw);
-        }
-        ctx.text(.{ .x = x, .y = 0, .w = text_w, .h = h }, self.core.label, colors.text, .left);
     }
 
     fn onPointer(user_data: ?*anyopaque, node: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
@@ -565,12 +672,14 @@ const ListItem = struct {
         return .pass;
     }
 
-    fn build(txn: siv.Txn, parent: siv.Node, label: []const u8, opts: ItemOptions, depth: u32, expandable: bool) ?*ListItem {
-        const icon_w: f32 = if (opts.icon != .none) theme.unit else 0;
-        const min_w = @as(f32, @floatFromInt(depth)) * theme.unit + arrow_w + icon_w + state.textWidth(label) + 2 * theme.pad;
+    fn build(txn: siv.Txn, parent: siv.Node, opts: ItemOptions, depth: u32, expandable: bool) ?*ListItem {
+        const label = opts.label;
         var tail: [512]u8 = undefined;
-        const both = std.fmt.bufPrint(&tail, "{s}{s}", .{ label, opts.detail }) catch label;
-        const self = widget.leaf(ListItem, txn, parent, both, min_w, drawFn, .{ .interactive = false }) orelse return null;
+        const both = std.fmt.bufPrint(&tail, "{s}{s}", .{ label, opts.detail }) catch {
+            siv.txnFail(txn, .error_invalid_argument);
+            return null;
+        };
+        const self = face.leaf(ListItem, txn, parent, both, 0, .{ .interactive = false }) orelse return null;
         if (both.len > label.len) {
             self.detail = self.core.label[label.len..];
             self.core.label = self.core.label[0..label.len];
@@ -582,7 +691,27 @@ const ListItem = struct {
         self.expanded = opts.expanded;
         self.core.disabled = opts.disabled;
         self.core.emboss = false;
+
+        // Arrow column (tree rows), icon centred in a unit or half a pad,
+        // the label, and the detail at the end.
+        const base = self.face.base;
+        if (expandable or depth > 0) self.arrow = face.glyph(txn, base, arrow_w, self.core.height, drawArrow, self);
+        self.icon_node = face.icon(txn, base);
+        const side = 0.5 * (theme.unit - theme.icon_size);
+        siv.setDefaultLayout(txn, self.icon_node, .{ .padding = .{ .start = side, .end = side } });
+        self.text = face.text(txn, base, self.core.label);
+        if (self.detail.len > 0) {
+            self.detail_node = face.text(txn, base, self.detail);
+            siv.setDefaultLayout(txn, self.detail_node, .{ .padding = .{ .start = theme.pad }, .flags = .{ .no_shrink = true } });
+        }
         siv.onDefault(txn, self.core.node, .pointer, onPointer, null, self);
+        siv.setWidget(txn, self.core.node, .{
+            .user_data = self,
+            .set_label = setLabel,
+            .set_icon = setIcon,
+            .set_disabled = setDisabled,
+            .get_part = getPart,
+        });
         if (ListState.of(self.core.node)) |list| {
             if (list.selected == opts.id and list.selected_node == .null) {
                 list.selected_node = self.core.node;
@@ -606,34 +735,37 @@ const ChildColumn = struct {
     depth: u32 = 0,
 };
 
-/// One row of a list, added to `List.content` or `TreeItem.children`.
-pub fn listItem(txn: siv.Txn, parent: siv.Node, label: []const u8, opts: ItemOptions) siv.Node {
-    const self = ListItem.build(txn, parent, label, opts, depthUnder(parent), false) orelse return .null;
+/// One row of a list, added to a list's or a tree row's `.content` part.
+pub fn listItem(txn: siv.Txn, parent: siv.Node, opts: ItemOptions) siv.Node {
+    const self = ListItem.build(txn, parent, opts, depthUnder(parent), false) orelse return .null;
     return self.core.node;
 }
 
-/// A row with an arrow that shows and hides its children.
-pub fn treeItem(txn: siv.Txn, parent: siv.Node, label: []const u8, opts: ItemOptions) TreeItem {
+/// A row with an arrow that shows and hides its children.  Reports `change`
+/// with 1 when expanded, 0 when collapsed.  Add its child rows to
+/// `siv.widgetGetPart(row, .content, 0)`.
+pub fn treeItem(txn: siv.Txn, parent: siv.Node, opts: ItemOptions) siv.Node {
     const depth = depthUnder(parent);
-    const self = ListItem.build(txn, parent, label, opts, depth, true) orelse return .{};
+    const self = ListItem.build(txn, parent, opts, depth, true) orelse return .null;
     const children = siv.flex(txn, parent, .{ .axis = .column, .align_items = .stretch });
     widget.rigid(txn, children);
-    const c = widget.create(ChildColumn, txn, children, "") orelse return .{};
+    const c = widget.create(ChildColumn, txn, children, "") orelse return .null;
     c.depth = depth + 1;
     self.children = children;
     siv.setHidden(txn, children, !opts.expanded);
-    return .{ .row = self.core.node, .children = children };
+    return self.core.node;
 }
 
-/// Removes every row of a list, to fill it again.
-pub fn listClear(txn: siv.Txn, list: List) void {
-    var n = siv.nodeGetRelated(list.content, .first_child);
+/// Removes every row of a list (`listBox`), to fill it again.
+pub fn listClear(txn: siv.Txn, list: siv.Node) void {
+    const content = siv.widgetGetPart(list, .content, 0);
+    var n = siv.nodeGetRelated(content, .first_child);
     while (n != .null) {
         const next = siv.nodeGetRelated(n, .next);
         siv.remove(txn, n);
         n = next;
     }
-    if (widget.get(ListState, list.content)) |st| {
+    if (widget.get(ListState, content)) |st| {
         st.selected = null;
         st.selected_node = .null;
     }

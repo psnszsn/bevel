@@ -2,17 +2,17 @@
 
 const std = @import("std");
 const siv = @import("siv");
-const bws = @import("bws");
+const bevel = @import("bevel");
 const h = @import("harness.zig");
 
-const deep = [_]bws.MenuItem{.{ .label = "Deep", .id = 7 }};
-const items = [_]bws.MenuItem{
+const deep = [_]bevel.MenuItem{.{ .label = "Deep", .id = 7 }};
+const items = [_]bevel.MenuItem{
     .{ .label = "Save", .shortcut = "Ctrl S", .id = 1 },
     .{ .label = "Greyed", .disabled = true, .id = 2 },
     .separator,
     .{ .label = "More", .submenu = &deep },
 };
-const other = [_]bws.MenuItem{.{ .label = "Zoom", .id = 3 }};
+const other = [_]bevel.MenuItem{.{ .label = "Zoom", .id = 3 }};
 
 const Selected = struct {
     count: u32 = 0,
@@ -34,9 +34,9 @@ fn clickIn(t: *h.Harness, window: siv.Window, role: siv.Role, name: []const u8) 
 
 fn setup(t: *h.Harness, sel: *Selected) !void {
     const txn = try siv.txnBegin(t.window);
-    const bar = bws.menuBar(txn, t.page);
-    siv.on(txn, bws.menuButton(txn, bar, "File", &items), .select, Selected.handler, null, sel);
-    siv.on(txn, bws.menuButton(txn, bar, "View", &other), .select, Selected.handler, null, sel);
+    const bar = bevel.menuBar(txn, t.page);
+    siv.on(txn, bevel.menuButton(txn, bar, .{ .label = "File", .items = &items }), .select, Selected.handler, null, sel);
+    siv.on(txn, bevel.menuButton(txn, bar, .{ .label = "View", .items = &other }), .select, Selected.handler, null, sel);
     try siv.txnCommit(txn);
     try t.settle();
 }
@@ -132,7 +132,7 @@ test "dropdown: choosing an option changes the value and reports it" {
     defer t.deinit();
     var rec: h.Recorder = .{};
     const txn = try siv.txnBegin(t.window);
-    const engine = bws.dropdown(txn, t.page, &.{ "Eevee", "Workbench", "Cycles" }, .{ .label = "Engine" });
+    const engine = bevel.dropdown(txn, t.page, .{ .options = &.{ "Eevee", "Workbench", "Cycles" }, .label = "Engine" });
     siv.on(txn, engine, .change, h.Recorder.handler, null, &rec);
     try siv.txnCommit(txn);
     try t.settle();
@@ -147,14 +147,14 @@ test "dropdown: choosing an option changes the value and reports it" {
 }
 
 fn buildPanel(_: ?*anyopaque, txn: siv.Txn, content: siv.Node) void {
-    _ = bws.checkbox(txn, content, "Inside", .{});
+    _ = bevel.checkbox(txn, content, .{ .label = "Inside" });
 }
 
 test "popover: the panel holds the application's widgets" {
     var t = try h.Harness.init();
     defer t.deinit();
     const txn = try siv.txnBegin(t.window);
-    _ = bws.popover(txn, t.page, "Options", .{ .build = buildPanel });
+    _ = bevel.popover(txn, t.page, .{ .label = "Options", .build = buildPanel });
     try siv.txnCommit(txn);
     try t.settle();
 
@@ -167,7 +167,7 @@ test "popover: the panel holds the application's widgets" {
     try std.testing.expect(siv.testGetPopup(t.app) == popup);
 }
 
-var checks = [_]bws.MenuItem{.{ .label = "Wireframe", .checked = false, .id = 5 }};
+var checks = [_]bevel.MenuItem{.{ .label = "Wireframe", .checked = false, .id = 5 }};
 
 fn toggleCheck(_: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
     if (e.index == 5) checks[0].checked = !checks[0].checked.?;
@@ -179,8 +179,8 @@ test "menu: a checkable item the application flips shows its tick when reopened"
     defer t.deinit();
     checks[0].checked = false;
     const txn = try siv.txnBegin(t.window);
-    const bar = bws.menuBar(txn, t.page);
-    siv.on(txn, bws.menuButton(txn, bar, "View", &checks), .select, toggleCheck, null, null);
+    const bar = bevel.menuBar(txn, t.page);
+    siv.on(txn, bevel.menuButton(txn, bar, .{ .label = "View", .items = &checks }), .select, toggleCheck, null, null);
     try siv.txnCommit(txn);
     try t.settle();
 
@@ -226,16 +226,16 @@ test "menu: a click on a title without dragging leaves the menu open" {
     try std.testing.expectEqual(0, sel.count);
 }
 
-const radios = [_]bws.MenuItem{ .{ .label = "Dark", .radio = true, .id = 1 }, .{ .label = "Light", .radio = false, .id = 2 } };
-const with_radios = [_]bws.MenuItem{.{ .label = "Theme", .submenu = &radios }};
+const radios = [_]bevel.MenuItem{ .{ .label = "Dark", .radio = true, .id = 1 }, .{ .label = "Light", .radio = false, .id = 2 } };
+const with_radios = [_]bevel.MenuItem{.{ .label = "Theme", .submenu = &radios }};
 
 test "menu: radio items in a submenu report their state and can be chosen" {
     var t = try h.Harness.init();
     defer t.deinit();
     var sel: Selected = .{};
     const txn = try siv.txnBegin(t.window);
-    const bar = bws.menuBar(txn, t.page);
-    siv.on(txn, bws.menuButton(txn, bar, "View", &with_radios), .select, Selected.handler, null, &sel);
+    const bar = bevel.menuBar(txn, t.page);
+    siv.on(txn, bevel.menuButton(txn, bar, .{ .label = "View", .items = &with_radios }), .select, Selected.handler, null, &sel);
     try siv.txnCommit(txn);
     try t.settle();
 

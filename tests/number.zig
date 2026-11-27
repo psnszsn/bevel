@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const siv = @import("siv");
-const bws = @import("bws");
+const bevel = @import("bevel");
 const h = @import("harness.zig");
 
 const Field = struct {
@@ -11,12 +11,12 @@ const Field = struct {
     rec: h.Recorder = .{},
     role: siv.Role,
 
-    fn init(self: *Field, opts: bws.NumberOptions, slider: bool) !void {
+    fn init(self: *Field, opts: bevel.NumberOptions, slider: bool) !void {
         self.t = try h.Harness.init();
         self.rec = .{};
         self.role = if (slider) .slider else .spin_button;
         const txn = try siv.txnBegin(self.t.window);
-        self.node = if (slider) bws.slider(txn, self.t.page, opts) else bws.number(txn, self.t.page, opts);
+        self.node = if (slider) bevel.slider(txn, self.t.page, opts) else bevel.number(txn, self.t.page, opts);
         siv.on(txn, self.node, .change, h.Recorder.handler, null, &self.rec);
         try siv.txnCommit(txn);
         try self.t.settle();
@@ -147,4 +147,35 @@ test "number: the value can be set from code without a report" {
     try siv.txnCommit(txn);
     try std.testing.expectEqual(4, try f.value());
     try std.testing.expectEqual(0, f.rec.count);
+}
+
+test "number: invalid options fail the transaction, as siv's sliders do" {
+    var t = try h.Harness.init();
+    defer t.deinit();
+    const bad = [_]bevel.NumberOptions{
+        .{ .min = 2, .max = 1 },
+        .{ .value = std.math.nan(f64) },
+        .{ .max = std.math.inf(f64) },
+        .{ .step = -1 },
+        .{ .precision = 16 },
+    };
+    for (bad) |o| {
+        const txn = try siv.txnBegin(t.window);
+        _ = bevel.number(txn, t.page, o);
+        try std.testing.expectError(error.InvalidArgument, siv.txnCommit(txn));
+    }
+    // A slider's own range applies when only one end is given.
+    var txn = try siv.txnBegin(t.window);
+    _ = bevel.slider(txn, t.page, .{ .min = 2 });
+    try std.testing.expectError(error.InvalidArgument, siv.txnCommit(txn));
+
+    txn = try siv.txnBegin(t.window);
+    const n = bevel.number(txn, t.page, .{ .label = "Scale" });
+    try siv.txnCommit(txn);
+    txn = try siv.txnBegin(t.window);
+    siv.widgetSetValue(txn, n, std.math.nan(f64));
+    try std.testing.expectError(error.InvalidArgument, siv.txnCommit(txn));
+    txn = try siv.txnBegin(t.window);
+    siv.widgetSetRange(txn, n, 0, 1, -0.5);
+    try std.testing.expectError(error.InvalidArgument, siv.txnCommit(txn));
 }

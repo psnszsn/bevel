@@ -2,10 +2,10 @@
 
 const std = @import("std");
 const siv = @import("siv");
-const bws = @import("bws");
+const bevel = @import("bevel");
 const h = @import("harness.zig");
 
-const N = bws.nodes;
+const N = bevel.nodes;
 
 var b_in = [_]N.Socket{ .{ .name = "In" }, .{ .name = "Fac", .value = 0.5 } };
 var nodes = [_]N.Node{
@@ -45,7 +45,7 @@ const Fixture = struct {
         nodes[1].selected = false;
         b_in[1].value = 0.5;
         const txn = try siv.txnBegin(self.t.window);
-        const editor = bws.nodeEditor(txn, self.t.page, &graph);
+        const editor = bevel.nodeEditor(txn, self.t.page, .{ .graph = &graph });
         siv.setLayout(txn, editor, .{ .height = .{ .unit = .px, .value = 300 } });
         siv.on(txn, editor, .change, Seen.handler, null, &self.seen);
         try siv.txnCommit(txn);

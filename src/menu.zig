@@ -25,8 +25,10 @@ const theme = @import("theme.zig");
 const state = @import("state.zig");
 const widget = @import("widget.zig");
 const icons = @import("icons.zig");
+const face = @import("face.zig");
 
 const Core = widget.Core;
+const Face = face.Face;
 const Rect = draw.Rect;
 const Ctx = draw.Ctx;
 
@@ -126,9 +128,10 @@ const Popup = struct {
     fn setActive(self: *Popup, index: ?u32) void {
         if (self.active == index) return;
         const txn = siv.txnBegin(self.window) catch return;
-        if (self.active) |old| siv.invalidate(txn, self.rowNode(old));
+        const old = self.active;
         self.active = index;
-        if (index) |new| siv.invalidate(txn, self.rowNode(new));
+        if (old) |i| if (widget.get(Row, self.rowNode(i))) |row| row.apply(txn);
+        if (index) |i| if (widget.get(Row, self.rowNode(i))) |row| row.apply(txn);
         siv.txnCommit(txn) catch {};
     }
 
@@ -178,6 +181,10 @@ const Popup = struct {
         self.child = null;
         child.closeChild();
         siv.windowDestroy(child.window);
+        // Its row no longer shows the submenu open.
+        const txn = siv.txnBegin(self.window) catch return;
+        if (widget.get(Row, self.rowNode(self.child_index))) |row| row.apply(txn);
+        siv.txnCommit(txn) catch {};
     }
 
     fn openChild(self: *Popup, index: u32, activate_first: bool) void {
@@ -243,77 +250,118 @@ const Popup = struct {
         return false;
     }
 
-    fn drawBack(_: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        const ctx: Ctx = .{ .d = d };
-        const colors = state.theme.menu_back;
-        var base: draw.Base = .init(.{ .x = 0, .y = 0, .w = w, .h = h }, colors.radius(), .all);
-        base.emboss = false;
-        base.draw(ctx, colors);
+    fn backLook() siv.VisualDesc.Options {
+        return face.baseVisual(state.theme.menu_back, .all, false);
     }
 };
 
 const Row = struct {
     core: Core = .{},
+    face: Face = .{},
     popup: *Popup = undefined,
     index: u32 = 0,
+    /// Item rows: the icon column (an icon, or the dropdown's tick), the
+    /// label, the shortcut and the submenu arrow.  Separators: the line.
+    icon: siv.Node = .null,
+    tick: siv.Node = .null,
+    text: siv.Node = .null,
+    shortcut: siv.Node = .null,
+    arrow: siv.Node = .null,
+    line: siv.Node = .null,
 
-    fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
-        const self = widget.cast(Row, user_data);
-        const ctx: Ctx = .{ .d = d };
+    fn item(self: *const Row) Item {
+        return self.popup.source.at(self.index);
+    }
+
+    fn colors(self: *const Row) theme.WidgetColors {
+        const is_open = self.popup.child != null and self.popup.child_index == self.index;
+        return draw.menuItemState(state.theme.menu_item, .{
+            .hover = self.popup.active == self.index or is_open,
+            .disabled = self.item().disabled,
+        });
+    }
+
+    fn textColor(self: *const Row) draw.Color {
+        var color = self.colors().text;
+        if (self.item().disabled) color = color.opacity(0.5);
+        return color;
+    }
+
+    /// The dropdown ticks its current option.
+    fn ticked(self: *const Row) bool {
+        return switch (self.popup.source) {
+            .labels => |l| l.selected == self.index,
+            .items => false,
+        };
+    }
+
+    pub fn apply(self: *Row, txn: siv.Txn) void {
         const t = &state.theme;
-        const item = self.popup.source.at(self.index);
-        switch (item.kind) {
+        const it = self.item();
+        switch (it.kind) {
             .separator => {
-                ctx.fillRect(.{ .x = 0, .y = @floor(h / 2), .w = w, .h = 1 }, t.menu_back.text.opacity(0.25));
+                face.style(txn, &self.core, self.face, .{ .colors = t.menu_back, .fill = false, .outline = false });
+                siv.setVisual(txn, self.line, .{ .background = t.menu_back.text.opacity(0.25).toSiv(), .flags = .{ .no_hit_test = true } });
                 return;
             },
             .title => {
-                ctx.text(.{ .x = theme.pad, .y = 0, .w = w - 2 * theme.pad, .h = h }, item.label, t.menu_back.text, .left);
+                face.style(txn, &self.core, self.face, .{ .colors = t.menu_back, .fill = false, .outline = false, .padding = .{ .start = theme.pad, .end = theme.pad } });
+                face.setTextColor(txn, self.text, t.menu_back.text, .left);
                 return;
             },
             .item => {},
         }
-        const is_open = self.popup.child != null and self.popup.child_index == self.index;
-        const colors = draw.menuItemState(t.menu_item, .{
-            .hover = self.popup.active == self.index or is_open,
-            .disabled = item.disabled,
-        });
-        const r: Rect = .{ .x = 0, .y = 0, .w = w, .h = h };
-        var base: draw.Base = .init(r, colors.radius(), .all);
-        base.outline = false;
-        base.emboss = false;
-        base.draw(ctx, colors);
+        face.style(txn, &self.core, self.face, .{ .colors = self.colors(), .outline = false, .corners = .all });
+        const color = self.textColor();
+        const shown: icons.Icon = if (it.checked) |on| (if (on) .checkbox_hlt else .checkbox_dehlt) else if (it.radio) |on| (if (on) .radiobut_on else .radiobut_off) else it.icon;
+        face.setIcon(txn, self.icon, if (self.ticked()) .none else shown, color);
+        if (self.tick != .null) siv.invalidate(txn, self.tick);
+        face.setTextColor(txn, self.text, color, .left);
+        face.setTextColor(txn, self.shortcut, color.opacity(0.6), .right);
+        if (self.arrow != .null) siv.invalidate(txn, self.arrow);
+    }
 
-        var color = colors.text;
-        if (item.disabled) color = color.opacity(0.5);
-        const shortcut_w = if (item.shortcut.len > 0) state.textWidth(item.shortcut) + 2 * theme.pad else 0;
-        const arrow_w: f32 = if (item.submenu.len > 0) theme.unit else 0;
-        const icon_r: Rect = .{ .x = 0, .y = 0, .w = item_icon_w, .h = h };
-        var checked = item.checked;
-        switch (self.popup.source) {
-            .labels => |l| if (l.selected == self.index) {
-                checked = true;
+    fn drawTick(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, _: f32, h: f32) callconv(.c) void {
+        const self = widget.cast(Row, user_data);
+        if (!self.ticked()) return;
+        (Ctx{ .d = d }).checkmark(.{ .x = 3, .y = 3, .w = h - 6, .h = h - 6 }, self.textColor());
+    }
+
+    fn drawArrow(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
+        const self = widget.cast(Row, user_data);
+        (Ctx{ .d = d }).chevron(.{ .x = w / 2, .y = h / 2 }, 0.4 * h, .right, self.textColor());
+    }
+
+    fn build(txn: siv.Txn, column: siv.Node, popup: *Popup, index: u32) ?*Row {
+        const it = popup.source.at(index);
+        const self = face.leaf(Row, txn, column, it.label, 0, .{ .interactive = false }) orelse return null;
+        self.popup = popup;
+        self.index = index;
+        self.core.emboss = false;
+        const base = self.face.base;
+        switch (it.kind) {
+            .separator => {
+                self.core.height = separator_h;
+                const before = @floor(separator_h / 2);
+                self.line = face.plate(txn, self.core.root, .{ .inset_top = before, .inset_bottom = separator_h - before - 1 });
             },
-            .items => {},
+            .title => self.text = face.textGrow(txn, base, it.label),
+            .item => {
+                // The icon column, the icon centred in it.
+                const slot = siv.stack(txn, base, .{ .align_x = .center, .align_y = .center });
+                siv.setDefaultLayout(txn, slot, .{ .width = .{ .unit = .px, .value = item_icon_w }, .align_y = .stretch, .flags = .{ .no_shrink = true } });
+                siv.setSemantics(txn, slot, .{ .role = .none });
+                self.icon = face.icon(txn, slot);
+                if (popup.source == .labels) self.tick = face.glyph(txn, slot, item_icon_w, self.core.height, drawTick, self);
+                self.text = face.textGrow(txn, base, it.label);
+                if (it.shortcut.len > 0) {
+                    self.shortcut = face.text(txn, base, it.shortcut);
+                    siv.setDefaultLayout(txn, self.shortcut, .{ .padding = .{ .start = theme.pad, .end = 0.75 * theme.pad }, .flags = .{ .no_shrink = true } });
+                }
+                if (it.submenu.len > 0) self.arrow = face.glyph(txn, base, theme.unit, self.core.height, drawArrow, self);
+            },
         }
-        if (checked) |on| {
-            switch (self.popup.source) {
-                // A dropdown ticks the current option.
-                .labels => ctx.checkmark(.{ .x = 3, .y = 3, .w = h - 6, .h = h - 6 }, color),
-                .items => ctx.icon(if (on) .checkbox_hlt else .checkbox_dehlt, icon_r, color),
-            }
-        } else if (item.radio) |on| {
-            ctx.icon(if (on) .radiobut_on else .radiobut_off, icon_r, color);
-        } else if (item.icon != .none) {
-            ctx.icon(item.icon, icon_r, color);
-        }
-        ctx.text(.{ .x = item_icon_w, .y = 0, .w = w - item_icon_w - shortcut_w - arrow_w, .h = h }, item.label, color, .left);
-        if (item.shortcut.len > 0) {
-            ctx.text(.{ .x = 0, .y = 0, .w = w - 0.75 * theme.pad - arrow_w, .h = h }, item.shortcut, color.opacity(0.6), .right);
-        }
-        if (item.submenu.len > 0) {
-            ctx.chevron(.{ .x = w - 0.5 * theme.unit, .y = h / 2 }, 0.4 * h, .right, color);
-        }
+        return self;
     }
 
     fn onPointer(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
@@ -386,8 +434,7 @@ fn open(parent_window: siv.Window, anchor: siv.Node, o: OpenOptions) ?*Popup {
     self.close_ctx = o.close_ctx;
     self.close_fn = o.close_fn;
 
-    const back = siv.canvas(txn, root, .{ .draw = Popup.drawBack });
-    siv.setSemantics(txn, back, .{ .role = .none });
+    _ = face.backdrop(txn, root, .{}, Popup.backLook);
     const column = siv.flex(txn, root, .{ .axis = .column, .align_items = .stretch });
     self.column = column;
     siv.setLayout(txn, column, .{ .padding = .{ .start = popup_pad, .end = popup_pad, .top = popup_pad, .bottom = popup_pad } });
@@ -404,11 +451,7 @@ fn open(parent_window: siv.Window, anchor: siv.Node, o: OpenOptions) ?*Popup {
         siv.setSemantics(txn, column, .{ .role = .menu, .flags = .{ .focusable = true } });
         for (0..o.source.len()) |i| {
             const item = o.source.at(@intCast(i));
-            const row = widget.leaf(Row, txn, column, item.label, 0, Row.drawFn, .{ .interactive = false }) orelse break;
-            row.popup = self;
-            row.index = @intCast(i);
-            row.core.emboss = false;
-            if (item.kind == .separator) row.core.height = separator_h;
+            const row = Row.build(txn, column, self, @intCast(i)) orelse break;
             const node = row.core.node;
             switch (item.kind) {
                 .separator => siv.setSemantics(txn, node, .{ .role = .separator }),
@@ -422,6 +465,7 @@ fn open(parent_window: siv.Window, anchor: siv.Node, o: OpenOptions) ?*Popup {
                     siv.onDefault(txn, node, .activate, Row.onActivate, null, row);
                 },
             }
+            row.apply(txn);
         }
     }
     siv.txnCommit(txn) catch {
@@ -448,6 +492,7 @@ pub fn openMenu(window: siv.Window, anchor: siv.Node, x: f32, y: f32, items: []c
 
 const Opener = struct {
     core: Core = .{},
+    face: Face = .{},
     kind: Kind = .pulldown,
     items: []const Item = &.{},
     options: []const []const u8 = &.{},
@@ -459,6 +504,9 @@ const Opener = struct {
     dragged: bool = false,
     build_ctx: ?*anyopaque = null,
     build_fn: ?BuildFn = null,
+    icon_node: siv.Node = .null,
+    text_node: siv.Node = .null,
+    chevron: siv.Node = .null,
 
     const Kind = enum { pulldown, dropdown, popover };
 
@@ -467,7 +515,7 @@ const Opener = struct {
         return self.core.label;
     }
 
-    fn apply(self: *Opener, txn: siv.Txn) void {
+    pub fn apply(self: *Opener, txn: siv.Txn) void {
         const expanded: siv.Toggle = if (self.popup != null) .on else .off;
         switch (self.kind) {
             .dropdown => {
@@ -480,7 +528,7 @@ const Opener = struct {
             },
             else => widget.semantics(txn, &self.core, .button, .{ .expanded = expanded, .flags = .{ .focusable = true } }),
         }
-        siv.invalidate(txn, self.core.node);
+        self.style(txn);
     }
 
     fn refresh(self: *Opener, window: siv.Window) void {
@@ -627,55 +675,101 @@ const Opener = struct {
         self.apply(txn);
     }
 
-    fn drawFn(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
+    /// A title's or popover's text; a dropdown's accessible name.
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
         const self = widget.cast(Opener, user_data);
-        const ctx: Ctx = .{ .d = d };
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        self.apply(txn);
+    }
+
+    /// A dropdown's or popover's icon; a menu bar title has none.
+    fn setIcon(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(Opener, user_data);
+        if (self.kind == .pulldown) return siv.txnFail(txn, .error_unsupported);
+        self.icon = icons.fromName(widget.argText(ptr, len)) orelse return siv.txnFail(txn, .error_invalid_argument);
+        self.apply(txn);
+    }
+
+    fn minWidth(self: *const Opener) f32 {
+        const icon_w: f32 = if (self.icon != .none) theme.unit else 0;
+        return switch (self.kind) {
+            .pulldown => state.textWidth(self.core.label) + theme.pad,
+            .popover => state.textWidth(self.core.label) + 2 * theme.pad + theme.unit + icon_w,
+            .dropdown => blk: {
+                var w: f32 = 0;
+                for (self.options) |o| w = @max(w, state.textWidth(o));
+                break :blk w + 2 * theme.pad + theme.unit + icon_w;
+            },
+        };
+    }
+
+    fn style(self: *Opener, txn: siv.Txn) void {
+        self.core.min_w = self.minWidth();
         const t = &state.theme;
         const is_open = self.popup != null;
         var flags = self.core.flags();
+        face.setText(txn, self.text_node, self.text());
         if (self.kind == .pulldown) {
             // `widget_pulldownbut`: only a highlight while hovered or open.
-            flags.select = is_open;
             var colors = draw.widgetState(t.pulldown, .{ .disabled = flags.disabled });
             const lit = flags.hover or is_open;
             if (lit) {
                 colors.inner = colors.inner_sel;
                 colors.text = colors.text_sel;
             }
-            const r: Rect = .{ .x = 0, .y = 0, .w = w, .h = self.core.height };
-            if (lit) ctx.fillRound(r, colors.radius(), .all, colors.inner);
-            ctx.text(r.insetX(0.5 * theme.pad), self.core.label, colors.text, .center);
+            face.style(txn, &self.core, self.face, .{ .colors = colors, .fill = lit, .outline = false, .corners = .all, .padding = .{ .start = 0.5 * theme.pad, .end = 0.5 * theme.pad } });
+            face.setTextColor(txn, self.text_node, colors.text, .center);
             return;
         }
         // `widget_menubut`: a button with a chevron at its end.
         flags.select = is_open;
         const colors = draw.widgetState(t.menu, flags);
-        const p = widget.placement(&self.core);
-        const r = widget.baseRect(&self.core, p, w, h);
-        var base: draw.Base = .init(r, colors.radius(), p.corners);
-        base.emboss = !p.joined_down;
-        base.draw(ctx, colors);
-        const body: Rect = .{ .x = 0, .y = 0, .w = w, .h = self.core.height };
-        const has_chevron = ctx.menuChevron(body, colors.item);
-        var tr = body.insetX(theme.pad);
-        if (has_chevron) tr.w = @max(0, tr.w - 0.5 * theme.unit);
-        if (self.icon != .none) {
-            ctx.icon(self.icon, .{ .x = 0, .y = 0, .w = theme.unit, .h = body.h }, colors.text);
-            tr.x = theme.unit + 0.25 * theme.pad;
-            tr.w = @max(0, w - tr.x - theme.unit);
-        }
-        ctx.text(tr, self.text(), colors.text, .left);
+        face.style(txn, &self.core, self.face, .{ .colors = colors, .padding = .{ .start = if (self.icon != .none) 0 else theme.pad } });
+        face.setIcon(txn, self.icon_node, self.icon, colors.text);
+        face.setTextColor(txn, self.text_node, colors.text, .left);
+        siv.invalidate(txn, self.chevron);
     }
 
-    fn build(txn: siv.Txn, parent: siv.Node, label: []const u8, kind: Kind, min_w: f32) ?*Opener {
-        const self = widget.leaf(Opener, txn, parent, label, min_w, drawFn, .{ .interactive = false }) orelse return null;
+    /// The chevron at a menu button's end (`shape_preset_trias_from_rect_menu`),
+    /// in a glyph as wide as twice its centre's distance from the end.
+    const chevron_w: f32 = 2 * 0.32 * theme.unit;
+
+    fn drawChevron(user_data: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, h: f32) callconv(.c) void {
+        const self = widget.cast(Opener, user_data);
+        const colors = draw.widgetState(state.theme.menu, .{ .hover = self.core.hover and !self.core.disabled, .disabled = self.core.disabled, .select = self.popup != null });
+        (Ctx{ .d = d }).chevron(.{ .x = w / 2, .y = h / 2 }, 0.4 * h, .bottom, colors.item);
+    }
+
+    /// Builds the button; `icon` is shown before the text of a dropdown or
+    /// popover.
+    fn build(txn: siv.Txn, parent: siv.Node, label: []const u8, kind: Kind, icon: icons.Icon) ?*Opener {
+        const self = face.leaf(Opener, txn, parent, label, 0, .{
+            .flex = .{ .axis = .row, .align_items = .center, .gap = 0.25 * theme.pad },
+            .interactive = false,
+        }) orelse return null;
         self.kind = kind;
+        self.icon = icon;
         if (kind == .pulldown) self.core.emboss = false;
+        const base = self.face.base;
+        if (kind != .pulldown) {
+            self.icon_node = face.icon(txn, base);
+            const side = 0.5 * (theme.unit - theme.icon_size);
+            siv.setDefaultLayout(txn, self.icon_node, .{ .padding = .{ .start = side, .end = side } });
+        }
+        self.text_node = face.textGrow(txn, base, label);
+        if (kind != .pulldown) self.chevron = face.glyph(txn, base, chevron_w, self.core.height, drawChevron, self);
         const node = self.core.node;
         siv.onDefault(txn, node, .pointer, onPointer, null, self);
         siv.onDefault(txn, node, .key, onKey, null, self);
         siv.onDefault(txn, node, .select, onSelect, null, self);
-        siv.setWidget(txn, node, .{ .user_data = self, .set_value = setValue, .get_value = getValue, .set_disabled = setDisabled });
+        siv.setWidget(txn, node, .{
+            .user_data = self,
+            .set_label = setLabel,
+            .set_icon = setIcon,
+            .set_disabled = setDisabled,
+            .set_value = setValue,
+            .get_value = getValue,
+        });
         return self;
     }
 };
@@ -683,20 +777,27 @@ const Opener = struct {
 /// A row for `menuButton` titles, as in an editor's header.
 pub fn menuBar(txn: siv.Txn, parent: siv.Node) siv.Node {
     const node = siv.flex(txn, parent, .{ .axis = .row, .align_items = .center });
-    widget.rigid(txn, node);
+    // At the top of a header taller than its titles, on whole pixels.
+    siv.setDefaultLayout(txn, node, .{ .align_y = .start, .flags = .{ .no_shrink = true } });
     siv.setSemantics(txn, node, .{ .role = .menu_bar });
     return node;
 }
 
+pub const MenuButtonOptions = struct {
+    label: []const u8 = "",
+    items: []const Item,
+};
+
 /// A menu title.  Reports `select` with the chosen item's id.
-pub fn menuButton(txn: siv.Txn, parent: siv.Node, label: []const u8, items: []const Item) siv.Node {
-    const self = Opener.build(txn, parent, label, .pulldown, state.textWidth(label) + theme.pad) orelse return .null;
-    self.items = items;
+pub fn menuButton(txn: siv.Txn, parent: siv.Node, opts: MenuButtonOptions) siv.Node {
+    const self = Opener.build(txn, parent, opts.label, .pulldown, .none) orelse return .null;
+    self.items = opts.items;
     self.apply(txn);
     return self.core.node;
 }
 
 pub const DropdownOptions = struct {
+    options: []const []const u8,
     selected: u32 = 0,
     /// The accessible name.
     label: []const u8 = "",
@@ -706,25 +807,24 @@ pub const DropdownOptions = struct {
 
 /// Shows one of `options` and opens the list to choose another.  Reports
 /// `change` with the option's index.
-pub fn dropdown(txn: siv.Txn, parent: siv.Node, options: []const []const u8, opts: DropdownOptions) siv.Node {
+pub fn dropdown(txn: siv.Txn, parent: siv.Node, opts: DropdownOptions) siv.Node {
+    const options = opts.options;
     if (options.len == 0 or opts.selected >= options.len) {
         siv.txnFail(txn, .error_invalid_argument);
         return .null;
     }
-    var min_w: f32 = 0;
-    for (options) |o| min_w = @max(min_w, state.textWidth(o));
-    min_w += 2 * theme.pad + theme.unit + @as(f32, if (opts.icon != .none) theme.unit else 0);
-    const self = Opener.build(txn, parent, opts.label, .dropdown, min_w) orelse return .null;
+    const self = Opener.build(txn, parent, opts.label, .dropdown, opts.icon) orelse return .null;
     self.options = options;
     self.selected = opts.selected;
-    self.icon = opts.icon;
     self.core.disabled = opts.disabled;
     self.apply(txn);
     return self.core.node;
 }
 
 pub const PopoverOptions = struct {
+    label: []const u8 = "",
     icon: icons.Icon = .none,
+    disabled: bool = false,
     /// Passed to `build`.
     ctx: ?*anyopaque = null,
     /// Builds the panel each time it opens.
@@ -732,10 +832,9 @@ pub const PopoverOptions = struct {
 };
 
 /// A button that opens a panel of widgets.
-pub fn popover(txn: siv.Txn, parent: siv.Node, label: []const u8, opts: PopoverOptions) siv.Node {
-    const icon_w: f32 = if (opts.icon != .none) theme.unit else 0;
-    const self = Opener.build(txn, parent, label, .popover, state.textWidth(label) + 2 * theme.pad + theme.unit + icon_w) orelse return .null;
-    self.icon = opts.icon;
+pub fn popover(txn: siv.Txn, parent: siv.Node, opts: PopoverOptions) siv.Node {
+    const self = Opener.build(txn, parent, opts.label, .popover, opts.icon) orelse return .null;
+    self.core.disabled = opts.disabled;
     self.build_ctx = opts.ctx;
     self.build_fn = opts.build;
     self.apply(txn);

@@ -1,7 +1,7 @@
 //! Blender's icon set, looked up through siv's icon theme.
 //!
-//! The SVG files in assets/icons are named `bw-<name>-symbolic.svg` (drawn
-//! in the colour given) or `bw-<name>.svg` (their own colours); `init` adds
+//! The SVG files in assets/icons are named `bevel-<name>-symbolic.svg` (drawn
+//! in the colour given) or `bevel-<name>.svg` (their own colours); `init` adds
 //! their directory to the application's icon path.
 //!
 //! SPDX-License-Identifier: GPL-2.0-or-later
@@ -25,6 +25,20 @@ const tints = [_]theme.Color{
     .{ .r = 0xfb, .g = 0x32, .b = 0x56 },
 };
 
+/// The icon an icon name stands for, as `siv.widgetSetIcon` gives it:
+/// Blender's name ("add", "file_folder") or its file's ("bevel-add-symbolic").
+/// Empty is `.none`; an unknown name is null.
+pub fn fromName(name_in: []const u8) ?Icon {
+    var name = name_in;
+    if (std.mem.startsWith(u8, name, "bevel-")) name = name["bevel-".len..];
+    if (std.mem.endsWith(u8, name, "-symbolic")) name = name[0 .. name.len - "-symbolic".len];
+    if (name.len == 0) return .none;
+    var buf: [96]u8 = undefined;
+    if (name.len > buf.len) return null;
+    for (name, 0..) |c, i| buf[i] = if (c == '-') '_' else c;
+    return std.meta.stringToEnum(Icon, buf[0..name.len]);
+}
+
 /// The colour `icon` is drawn in when the widget's text colour is `color`.
 pub fn tint(icon: Icon, color: theme.Color) theme.Color {
     const kind = gen.kind[@backingInt(icon)];
@@ -37,7 +51,7 @@ pub fn themeName(icon: Icon, buf: []u8) []const u8 {
     const tag = @tagName(icon);
     const symbolic = gen.kind[@backingInt(icon)] >= 0;
     var w: std.Io.Writer = .fixed(buf);
-    w.writeAll("bw-") catch return "";
+    w.writeAll("bevel-") catch return "";
     for (tag) |c| w.writeByte(if (c == '_') '-' else c) catch return "";
     if (symbolic) w.writeAll("-symbolic") catch return "";
     return w.buffered();
