@@ -1,8 +1,8 @@
 # bevel: Blender-style widgets for siv
 
 Blender's interface widgets (its look, metrics, themes and input rules) as
-a library for [siv](https://github.com/rockorager/siv), the retained-mode
-Wayland toolkit. Ported from [BUI](https://github.com/ppmpreetham/BUI),
+a library for [siv](https://github.com/rockorager/siv), a GUI toolkit for
+Linux desktops on Wayland. Ported from [BUI](https://github.com/ppmpreetham/BUI),
 itself a port of Blender's `editors/interface`; each file names the
 sources it follows.
 
