@@ -1,4 +1,6 @@
-//! The demo's pages: every widget, one page per category.
+//! The demo's pages: BUI's component demo (examples/components_demo.py),
+//! laid out like Blender's properties editor, then a file browser and the
+//! icons.
 //!
 //! SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -8,17 +10,15 @@ const bevel = @import("bevel");
 
 const N = bevel.nodes;
 
-pub const Page = enum { basics, numbers, text, menus, panels, views, color, nodes, files, icons };
+pub const Page = enum { object, modifiers, material, outliner, preferences, nodes, files, icons };
 
 pub const tabs = [_]bevel.SideTab{
-    .{ .icon = .checkbox_hlt, .label = "Basics" },
-    .{ .icon = .driver_distance, .label = "Numbers" },
-    .{ .icon = .font_data, .label = "Text" },
-    .{ .icon = .collapsemenu, .label = "Menus" },
-    .{ .icon = .menu_panel, .label = "Panels" },
-    .{ .icon = .outliner, .label = "Views" },
-    .{ .icon = .color, .label = "Colour" },
-    .{ .icon = .nodetree, .label = "Nodes" },
+    .{ .icon = .object_data, .label = "Object" },
+    .{ .icon = .modifier, .label = "Modifiers" },
+    .{ .icon = .material, .label = "Material" },
+    .{ .icon = .outliner, .label = "Outliner" },
+    .{ .icon = .preferences, .label = "Preferences" },
+    .{ .icon = .geometry_nodes, .label = "Nodes" },
     .{ .icon = .file_folder, .label = "Files" },
     .{ .icon = .image_data, .label = "Icons" },
 };
@@ -31,15 +31,20 @@ pub const Demo = struct {
     pages: [tabs.len]siv.Node = @splat(.null),
     files: bevel.FileBrowser = undefined,
     home: []const u8 = "/",
-    context_area: siv.Node = .null,
     theme_switch: siv.Node = .null,
+    side_tabs: siv.Node = .null,
     pie_owner: siv.Node = .null,
+    /// Where the pointer last was, for the pie menu.
+    pointer: [2]f32 = .{ 260, 400 },
+    tree: siv.Node = .null,
+    ui_list: siv.Node = .null,
+    ui_list_len: u32 = 0,
 
     pub fn setStatus(demo: *Demo, comptime fmt: []const u8, args: anytype) void {
         var buf: [256]u8 = undefined;
         const text = std.fmt.bufPrint(&buf, fmt, args) catch return;
         const txn = siv.txnBegin(demo.window) catch return;
-        siv.setText(txn, demo.status, text);
+        siv.widgetSetLabel(txn, demo.status, text);
         siv.txnCommit(txn) catch {};
     }
 };
@@ -48,405 +53,421 @@ fn demoOf(user_data: ?*anyopaque) *Demo {
     return @ptrCast(@alignCast(user_data));
 }
 
+/// Shows the node's name in the status line: "Pressed Save".
 fn onButton(user_data: ?*anyopaque, node: siv.Node, _: *const siv.Event) callconv(.c) siv.EventResult {
     var buf: [64]u8 = undefined;
     const n = siv.nodeGetLabel(node, &buf) catch 0;
-    demoOf(user_data).setStatus("Pressed {s}", .{buf[0..@min(n, buf.len)]});
+    demoOf(user_data).setStatus("{s}", .{buf[0..@min(n, buf.len)]});
     return .handled;
 }
 
-fn onValue(user_data: ?*anyopaque, node: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+fn onValue(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
     var buf: [64]u8 = undefined;
     const n = siv.nodeGetLabel(e.target, &buf) catch 0;
-    _ = node;
     demoOf(user_data).setStatus("{s}: {d:.3}", .{ if (n > 0) buf[0..@min(n, buf.len)] else "Value", e.value });
     return .handled;
 }
 
-fn onIndex(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
-    demoOf(user_data).setStatus("Chose option {d}", .{e.index});
-    return .handled;
-}
-
-fn onText(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
-    demoOf(user_data).setStatus("Text: {s}", .{bevel.widget.eventText(e)});
-    return .handled;
-}
-
-fn heading(txn: siv.Txn, parent: siv.Node, text: []const u8) void {
-    _ = bevel.separator(txn, parent, .{});
-    _ = bevel.label(txn, parent, .{ .label = text, .dim = true });
-}
-
-/// A page's column: `width` wide, inside the page's scroll node.
-fn column(txn: siv.Txn, page: siv.Node, width: f32) siv.Node {
-    const col = bevel.column(txn, page, .{ .gap = 2 });
-    siv.setLayout(txn, col, .{ .width = .{ .unit = .px, .value = width }, .padding = .{ .start = 12, .end = 12, .top = 4, .bottom = 12 } });
+/// A properties-editor page: a padded column of panels, as wide as the
+/// window (`page` in components_demo.py).
+fn page(txn: siv.Txn, parent: siv.Node) siv.Node {
+    const col = bevel.column(txn, parent, .{ .gap = 2 });
+    siv.setLayout(txn, col, .{ .padding = .{ .start = 8, .end = 8, .top = 8, .bottom = 8 } });
     return col;
 }
 
+/// A Blender property row: the label right-aligned in the first 0.4, the
+/// value in the rest (`prop`).  Returns the row to put the value in; add a
+/// `bevel.decorator` after it for the keyframe dot.
+fn prop(txn: siv.Txn, parent: siv.Node, label: []const u8) siv.Node {
+    const s = bevel.split(txn, parent, .{ .factor = 0.4 });
+    _ = bevel.label(txn, s, .{ .label = label, .alignment = .right });
+    return bevel.row(txn, s, .{});
+}
+
+/// The keyframe dot at the end of a property row.
+fn decorate(txn: siv.Txn, row: siv.Node) void {
+    _ = bevel.decorator(txn, row, .{});
+}
+
+fn content(node: siv.Node) siv.Node {
+    return siv.widgetGetPart(node, .content, 0);
+}
+
 // ---------------------------------------------------------------------------
+// Object
 
-const Shading = enum { wireframe, solid, material, rendered };
+const modes = [_][]const u8{ "Object Mode", "Edit Mode", "Sculpt Mode", "Vertex Paint", "Weight Paint", "Texture Paint" };
+const mode_icons = [_]bevel.Icon{ .object_datamode, .editmode_hlt, .sculptmode_hlt, .brush_data, .brush_data, .texture };
 
-fn basics(demo: *Demo, txn: siv.Txn, page: siv.Node) void {
-    const col = column(txn, page, 360);
-    heading(txn, col, "Buttons");
-    const buttons = bevel.row(txn, col, .{});
-    inline for (.{ "Render", "Bake" }) |name| siv.on(txn, bevel.button(txn, buttons, .{ .label = name }), .activate, onButton, null, demo);
-    _ = bevel.button(txn, buttons, .{ .label = "Disabled", .disabled = true });
-    const joined = bevel.row(txn, col, .{ .joined = true });
-    inline for (.{ .{ "Add", bevel.Icon.add }, .{ "Remove", bevel.Icon.remove }, .{ "Copy", bevel.Icon.copydown } }) |item| {
-        siv.on(txn, bevel.button(txn, joined, .{ .label = item[0], .icon = item[1] }), .activate, onButton, null, demo);
+fn objectPage(demo: *Demo, txn: siv.Txn, parent: siv.Node) void {
+    const col = page(txn, parent);
+    _ = bevel.idSelector(txn, col, .{ .items = &.{ "Cube", "Camera", "Light", "Suzanne" }, .icon = .object_data, .label = "Object" });
+
+    const transform = bevel.panel(txn, col, .{ .label = "Transform", .icon = .object_data });
+    const t = content(transform);
+    siv.on(txn, bevel.vectorField(txn, t, .{ .label = "Location", .value = &.{ 0, 1.25, 0 }, .suffix = " m" }), .change, onValue, null, demo);
+    siv.on(txn, bevel.vectorField(txn, t, .{ .label = "Rotation", .value = &.{ 0, 0, 90 }, .suffix = "°", .step = 5 }), .change, onValue, null, demo);
+    var r = prop(txn, t, "Scale");
+    _ = bevel.slider(txn, r, .{ .value = 1, .min = 0, .max = 4, .step = 0.1 });
+    decorate(txn, r);
+    r = prop(txn, t, "Mode");
+    _ = bevel.dropdown(txn, r, .{ .options = &modes, .icons = &mode_icons, .label = "Mode" });
+    decorate(txn, r);
+
+    const visibility = bevel.panel(txn, col, .{ .label = "Visibility" });
+    const v = content(visibility);
+    const restrict = bevel.row(txn, v, .{ .joined = true });
+    inline for (.{ .{ "Selectable", bevel.Icon.restrict_select_off }, .{ "Show in Viewports", bevel.Icon.hide_off }, .{ "Show in Renders", bevel.Icon.restrict_render_off } }) |item| {
+        _ = bevel.toggle(txn, restrict, .{ .label = item[0], .icon = item[1], .value = true, .icon_only = true });
     }
-    const more = bevel.row(txn, col, .{});
-    const tip = bevel.button(txn, more, .{ .label = "Hover for a Tooltip" });
-    bevel.tooltip(txn, tip, "Tooltips are siv's own popups, in Blender's colours");
-    _ = bevel.button(txn, more, .{ .label = "Default", .active_default = true });
-    _ = bevel.button(txn, more, .{ .label = "No Emboss", .emboss = false, .icon = .preferences });
-
-    heading(txn, col, "Toggles");
-    const toggles = bevel.column(txn, col, .{ .joined = true });
-    inline for (.{ "Snap", "Proportional Editing", "Auto Merge" }, 0..) |name, i| {
-        siv.on(txn, bevel.toggle(txn, toggles, .{ .label = name, .value = i == 0 }), .change, onValue, null, demo);
+    const g = bevel.grid(txn, v, .{ .columns = 2 });
+    inline for (.{ .{ "Camera", true }, .{ "Diffuse", true }, .{ "Glossy", true }, .{ "Transmission", true }, .{ "Volume Scatter", false }, .{ "Shadow", true } }) |item| {
+        _ = bevel.checkbox(txn, g, .{ .label = item[0], .value = item[1] });
     }
-    inline for (.{ "Show Overlays", "Backface Culling" }, 0..) |name, i| {
-        siv.on(txn, bevel.checkbox(txn, col, .{ .label = name, .value = i == 0 }), .change, onValue, null, demo);
-    }
-    _ = bevel.checkbox(txn, col, .{ .label = "Mixed", .indeterminate = true });
-    _ = bevel.checkbox(txn, col, .{ .label = "Disabled", .value = true, .disabled = true });
+    const mask = bevel.panel(txn, v, .{ .label = "Mask", .sub = true });
+    _ = bevel.checkbox(txn, content(mask), .{ .label = "Shadow Catcher" });
+    _ = bevel.checkbox(txn, content(mask), .{ .label = "Holdout" });
+    const blur = bevel.panel(txn, v, .{ .label = "Motion Blur", .sub = true });
+    _ = bevel.checkbox(txn, siv.widgetGetPart(blur, .start, 0), .{ .label = "Use Motion Blur", .value = true, .icon_only = true });
+    r = prop(txn, content(blur), "Steps");
+    _ = bevel.number(txn, r, .{ .value = 1, .integer = true, .min = 1, .max = 7 });
+    decorate(txn, r);
 
-    heading(txn, col, "Viewport Shading");
-    siv.on(txn, bevel.enumRow(txn, col, .{ .options = bevel.enumNames(Shading), .label = "Viewport Shading", .selected = 1 }), .change, onIndex, null, demo);
-    siv.on(txn, bevel.enumRow(txn, col, .{ .options = &.{ "Global", "Local", "Normal" }, .label = "Orientation", .axis = .column }), .change, onIndex, null, demo);
-
-    heading(txn, col, "Progress and Separators");
-    _ = bevel.progress(txn, col, .{ .fraction = 0.35, .text = "35%", .label = "Render" });
-    _ = bevel.separator(txn, col, .{ .line = true });
-    _ = bevel.label(txn, col, .{ .label = "A label with an icon", .icon = .info });
-    _ = bevel.label(txn, col, .{ .label = "Right aligned", .alignment = .right });
+    const display = bevel.panel(txn, col, .{ .label = "Viewport Display", .open = false });
+    const d = content(display);
+    r = prop(txn, d, "Display As");
+    _ = bevel.enumRow(txn, r, .{ .options = &.{ "Bounds", "Wire", "Solid", "Textured" }, .icons = &.{ .mesh_cube, .shading_rendered, .material, .texture }, .icon_only = true, .selected = 3, .label = "Display As" });
+    decorate(txn, r);
+    r = prop(txn, d, "Color");
+    _ = bevel.colorSwatch(txn, r, .{ .color = .{ 0.28, 0.45, 0.70, 1 }, .label = "Viewport Display Color" });
+    decorate(txn, r);
+    r = prop(txn, d, "Shading");
+    _ = bevel.enumRow(txn, r, .{ .options = &.{ "Flat", "Smooth", "Auto" }, .selected = 1, .label = "Shading" });
+    decorate(txn, r);
+    const axes = bevel.row(txn, d, .{ .joined = true });
+    inline for (.{ "X", "Y", "Z" }, 0..) |axis, i| _ = bevel.toggle(txn, axes, .{ .label = axis, .value = i == 1 });
 }
 
-fn numbers(demo: *Demo, txn: siv.Txn, page: siv.Node) void {
-    const col = column(txn, page, 360);
-    heading(txn, col, "Number Fields");
-    const loc = bevel.column(txn, col, .{ .joined = true });
-    inline for (.{ "Location X", "Y", "Z" }, .{ 0.0, 1.5, -2.25 }) |axis, v| {
-        siv.on(txn, bevel.number(txn, loc, .{ .label = axis, .value = v, .suffix = " m", .default = 0 }), .change, onValue, null, demo);
-    }
-    siv.on(txn, bevel.number(txn, col, .{ .label = "Samples", .value = 64, .integer = true, .min = 1, .max = 4096 }), .change, onValue, null, demo);
-    siv.on(txn, bevel.number(txn, col, .{ .label = "Rotation", .value = 45, .suffix = "°", .step = 1, .min = -360, .max = 360 }), .change, onValue, null, demo);
-    _ = bevel.number(txn, col, .{ .value = 0.001, .precision = 5 });
-    _ = bevel.number(txn, col, .{ .label = "Disabled", .value = 1, .disabled = true });
-
-    heading(txn, col, "Sliders");
-    siv.on(txn, bevel.slider(txn, col, .{ .label = "Roughness", .value = 0.5 }), .change, onValue, null, demo);
-    siv.on(txn, bevel.slider(txn, col, .{ .label = "Subdivisions", .value = 2, .integer = true, .min = 0, .max = 6 }), .change, onValue, null, demo);
-    _ = bevel.slider(txn, col, .{ .label = "Full", .value = 1 });
-    _ = bevel.slider(txn, col, .{ .label = "Nearly Empty", .value = 0.02 });
-
-    heading(txn, col, "In a Row");
-    const r = bevel.row(txn, col, .{ .joined = true });
-    inline for (.{ "X", "Y", "Z" }) |axis| _ = bevel.number(txn, r, .{ .label = axis, .value = 1 });
-    _ = bevel.label(txn, col, .{ .label = "Drag to change, click the arrows to step, click the middle or press Enter to type. Ctrl snaps, Shift is finer, Backspace resets.", .dim = true });
-}
-
-fn textPage(demo: *Demo, txn: siv.Txn, page: siv.Node) void {
-    const col = column(txn, page, 360);
-    heading(txn, col, "Text Fields");
-    siv.on(txn, bevel.textField(txn, col, .{ .label = "Name", .text = "Cube" }), .change, onText, null, demo);
-    siv.on(txn, bevel.searchField(txn, col, .{}), .change, onText, null, demo);
-    _ = bevel.textField(txn, col, .{ .label = "Password", .placeholder = "Password", .masked = true });
-    _ = bevel.textField(txn, col, .{ .label = "File", .text = "/tmp/render.png", .icon = .file_folder });
-    _ = bevel.textField(txn, col, .{ .label = "Notes", .placeholder = "Notes", .lines = 4 });
-    heading(txn, col, "Shortcut");
-    _ = bevel.hotkey(txn, col, .{ .hotkey = .{ .key = @fromBackingInt(@intCast('s')), .ctrl = true } });
-    _ = bevel.label(txn, col, .{ .label = "Click, then press a key. Backspace clears.", .dim = true });
-}
-
-pub const Command = enum(u32) { new, open, save, export_obj, export_gltf, quit, overlays, wireframe, cut, copy, paste, theme_dark, theme_light };
-
-const export_menu = [_]bevel.MenuItem{
-    .{ .label = "Wavefront (.obj)", .id = @backingInt(Command.export_obj) },
-    .{ .label = "glTF 2.0 (.glb)", .id = @backingInt(Command.export_gltf) },
-};
-pub const file_menu = [_]bevel.MenuItem{
-    .{ .label = "New", .icon = .file_new, .shortcut = "Ctrl N", .id = @backingInt(Command.new) },
-    .{ .label = "Open...", .icon = .file_folder, .shortcut = "Ctrl O", .id = @backingInt(Command.open) },
-    .separator,
-    .{ .label = "Save", .icon = .file_tick, .shortcut = "Ctrl S", .id = @backingInt(Command.save) },
-    .{ .label = "Export", .icon = .@"export", .submenu = &export_menu },
-    .separator,
-    .{ .label = "Quit", .icon = .quit, .shortcut = "Ctrl Q", .id = @backingInt(Command.quit) },
-};
-/// Mutable: choosing a checkable item flips its tick for the next opening.
-pub var view_menu = [_]bevel.MenuItem{
-    .title("Viewport"),
-    .{ .label = "Overlays", .checked = true, .id = @backingInt(Command.overlays) },
-    .{ .label = "Wireframe", .checked = false, .id = @backingInt(Command.wireframe) },
-    .{ .label = "Unavailable", .disabled = true },
-    .separator,
-    .{ .label = "Theme", .icon = .color, .submenu = &theme_menu },
-};
-var theme_menu = [_]bevel.MenuItem{
-    .{ .label = "Dark", .radio = true, .id = @backingInt(Command.theme_dark) },
-    .{ .label = "Light", .radio = false, .id = @backingInt(Command.theme_light) },
-};
-
-/// Switches the theme, and keeps the View menu's ticks and the switch in
-/// the menu bar in step with it.
-pub fn setTheme(demo: *Demo, light: bool) void {
-    bevel.setTheme(demo.app, if (light) bevel.Theme.light else bevel.Theme.dark) catch return;
-    theme_menu[0].radio = !light;
-    theme_menu[1].radio = light;
-    const txn = siv.txnBegin(demo.window) catch return;
-    siv.widgetSetValue(txn, demo.theme_switch, @floatFromInt(@intFromBool(light)));
-    siv.txnCommit(txn) catch {};
-}
-const context_menu = [_]bevel.MenuItem{
-    .{ .label = "Cut", .shortcut = "Ctrl X", .id = @backingInt(Command.cut) },
-    .{ .label = "Copy", .icon = .copydown, .shortcut = "Ctrl C", .id = @backingInt(Command.copy) },
-    .{ .label = "Paste", .icon = .pastedown, .shortcut = "Ctrl V", .id = @backingInt(Command.paste) },
-};
-const pie_items = [_]bevel.PieItem{
-    .{ .label = "Left", .icon = .tria_left },
-    .{ .label = "Right", .icon = .tria_right },
-    .{ .label = "Bottom", .icon = .tria_down },
-    .{ .label = "Top", .icon = .tria_up },
-    .{ .label = "Front" },
-    .{ .label = "Back" },
-    .{ .label = "Camera", .icon = .camera_data },
-    .{ .label = "Disabled", .disabled = true },
-};
-const search_items = [_][]const u8{
-    "File " ++ bevel.search.arrow ++ " New",
-    "File " ++ bevel.search.arrow ++ " Open...",
-    "File " ++ bevel.search.arrow ++ " Save",
-    "File " ++ bevel.search.arrow ++ " Export " ++ bevel.search.arrow ++ " Wavefront (.obj)",
-    "File " ++ bevel.search.arrow ++ " Export " ++ bevel.search.arrow ++ " glTF 2.0 (.glb)",
-    "Edit " ++ bevel.search.arrow ++ " Undo",
-    "Edit " ++ bevel.search.arrow ++ " Redo",
-    "Edit " ++ bevel.search.arrow ++ " Preferences...",
-    "Render " ++ bevel.search.arrow ++ " Render Image",
-    "Render " ++ bevel.search.arrow ++ " Render Animation",
-    "Window " ++ bevel.search.arrow ++ " New Window",
-    "Window " ++ bevel.search.arrow ++ " Toggle Fullscreen",
-    "Object " ++ bevel.search.arrow ++ " Shade Smooth",
-    "Object " ++ bevel.search.arrow ++ " Shade Flat",
-    "Object " ++ bevel.search.arrow ++ " Duplicate Objects",
-};
-
-pub fn onCommand(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
-    const demo = demoOf(user_data);
-    const command: Command = @fromBackingInt(@intCast(e.index));
-    if (command == .quit) {
-        siv.appQuit(demo.app) catch {};
-        return .handled;
-    }
-    if (command == .theme_dark or command == .theme_light) {
-        setTheme(demo, command == .theme_light);
-        demo.setStatus("Theme: {s}", .{if (command == .theme_light) "Light" else "Dark"});
-        return .handled;
-    }
-    // The menu shows the items as they are when it opens, so a checkable
-    // item is toggled by changing the item itself.
-    for (&view_menu) |*item| {
-        if (item.kind == .item and item.id == e.index) if (item.checked) |on| {
-            item.checked = !on;
-            demo.setStatus("{s}: {s}", .{ item.label, if (!on) "on" else "off" });
-            return .handled;
-        };
-    }
-    demo.setStatus("Menu: {s}", .{@tagName(command)});
-    return .handled;
-}
-
-fn buildPopover(_: ?*anyopaque, txn: siv.Txn, content: siv.Node) void {
-    _ = bevel.label(txn, content, .{ .label = "Snapping", .dim = true });
-    _ = bevel.enumRow(txn, content, .{ .options = &.{ "Increment", "Vertex", "Edge" }, .label = "Snap To" });
-    _ = bevel.checkbox(txn, content, .{ .label = "Align Rotation" });
-    _ = bevel.slider(txn, content, .{ .label = "Strength", .value = 0.8 });
-}
-
-fn onContext(user_data: ?*anyopaque, node: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
-    const demo = demoOf(user_data);
-    if (e.phase != .down or e.button != .secondary) return .pass;
-    bevel.openMenu(e.window, node, e.x, e.y, &context_menu, node);
-    _ = demo;
-    return .handled;
-}
-
-fn onPieButton(user_data: ?*anyopaque, node: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
-    const demo = demoOf(user_data);
-    const rect = siv.nodeGetRect(node) catch return .handled;
-    bevel.openPie(e.window, &pie_items, "View", rect.x + rect.width / 2, rect.y + 160, demo.pie_owner);
-    return .handled;
-}
-
-fn onPie(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
-    demoOf(user_data).setStatus("Pie: {s}", .{pie_items[@min(e.index, pie_items.len - 1)].label});
-    return .handled;
-}
-
-fn onSearch(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
-    demoOf(user_data).setStatus("Search: {s}", .{search_items[@min(e.index, search_items.len - 1)]});
-    return .handled;
-}
-
-fn menusPage(demo: *Demo, txn: siv.Txn, page: siv.Node) void {
-    const col = column(txn, page, 360);
-    heading(txn, col, "Dropdown and Popover");
-    const r = bevel.row(txn, col, .{});
-    siv.on(txn, bevel.dropdown(txn, r, .{ .options = &.{ "Eevee", "Workbench", "Cycles" }, .label = "Render Engine", .selected = 2 }), .change, onIndex, null, demo);
-    _ = bevel.popover(txn, r, .{ .label = "Snapping", .icon = .snap_on, .build = buildPopover });
-    _ = bevel.dropdown(txn, col, .{ .options = &.{ "Disabled", "Other" }, .label = "Disabled", .disabled = true });
-
-    heading(txn, col, "Context Menu");
-    demo.context_area = bevel.button(txn, col, .{ .label = "Right-click here", .emboss = false, .icon = .mouse_rmb });
-    siv.on(txn, demo.context_area, .pointer, onContext, null, demo);
-    siv.on(txn, demo.context_area, .select, onCommand, null, demo);
-
-    heading(txn, col, "Pie Menu");
-    demo.pie_owner = bevel.button(txn, col, .{ .label = "Open Pie Menu" });
-    siv.on(txn, demo.pie_owner, .activate, onPieButton, null, demo);
-    siv.on(txn, demo.pie_owner, .select, onPie, null, demo);
-
-    heading(txn, col, "Menu Search");
-    siv.on(txn, bevel.menuSearch(txn, col, .{ .items = &search_items }), .select, onSearch, null, demo);
-}
-
-fn panelsPage(demo: *Demo, txn: siv.Txn, page: siv.Node) void {
-    const col = column(txn, page, 360);
-    _ = demo;
-    _ = bevel.separator(txn, col, .{});
-    _ = bevel.tabRow(txn, col, .{ .labels = &.{ "Layout", "Modeling", "Shading" }, .label = "Workspace" });
-    const header = bevel.areaHeader(txn, col);
-    _ = bevel.label(txn, header, .{ .label = "Area Header", .icon = .properties });
-    _ = bevel.button(txn, header, .{ .label = "Options" });
-    _ = bevel.separator(txn, col, .{});
-
-    const transform = bevel.panel(txn, col, .{ .label = "Transform", .icon = .orientation_global });
-    const loc = bevel.column(txn, siv.widgetGetPart(transform, .content, 0), .{ .joined = true });
-    inline for (.{ "Location X", "Y", "Z" }) |axis| _ = bevel.number(txn, loc, .{ .label = axis, .suffix = " m" });
-    const delta = bevel.panel(txn, siv.widgetGetPart(transform, .content, 0), .{ .label = "Delta Transform", .sub = true });
-    _ = bevel.number(txn, siv.widgetGetPart(delta, .content, 0), .{ .label = "Scale", .value = 1 });
-    _ = bevel.separator(txn, col, .{});
-    const closed = bevel.panel(txn, col, .{ .label = "Relations", .icon = .linked, .open = false });
-    _ = bevel.label(txn, siv.widgetGetPart(closed, .content, 0), .{ .label = "Hidden while closed" });
-    _ = bevel.separator(txn, col, .{});
-    const vis = bevel.panel(txn, col, .{ .label = "Visibility", .icon = .hide_off });
-    _ = bevel.checkbox(txn, siv.widgetGetPart(vis, .content, 0), .{ .label = "Show in Viewports", .value = true });
-    _ = bevel.checkbox(txn, siv.widgetGetPart(vis, .content, 0), .{ .label = "Show in Renders", .value = true });
-    const frame = bevel.box(txn, siv.widgetGetPart(vis, .content, 0));
-    _ = bevel.label(txn, frame, .{ .label = "A box", .dim = true });
-    _ = bevel.slider(txn, frame, .{ .label = "Opacity", .value = 1 });
-}
-
-fn onListSelect(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
-    demoOf(user_data).setStatus("{s} item {d}", .{ if (e.clicks >= 2) "Opened" else "Selected", e.index });
-    return .handled;
-}
-
-fn viewsPage(demo: *Demo, txn: siv.Txn, page: siv.Node) void {
-    const col = column(txn, page, 360);
-    heading(txn, col, "List");
-    const list = bevel.listBox(txn, col, .{ .rows = 5, .label = "Material Slots", .selected = 1 });
-    inline for (.{ "Steel", "Glass", "Rubber", "Paint", "Emission", "Plastic", "Wood", "Fabric" }, 0..) |name, i| {
-        _ = bevel.listItem(txn, siv.widgetGetPart(list, .content, 0), .{ .label = name, .id = i, .icon = .material });
-    }
-    siv.on(txn, list, .select, onListSelect, null, demo);
-
-    heading(txn, col, "Tree");
-    const tree = bevel.listBox(txn, col, .{ .rows = 9, .label = "Scene" });
-    const coll = bevel.treeItem(txn, siv.widgetGetPart(tree, .content, 0), .{ .label = "Collection", .id = 100, .icon = .outliner_collection });
-    const cube = bevel.treeItem(txn, siv.widgetGetPart(coll, .content, 0), .{ .label = "Cube", .id = 101, .icon = .outliner_ob_mesh });
-    _ = bevel.listItem(txn, siv.widgetGetPart(cube, .content, 0), .{ .label = "Modifiers", .id = 102, .icon = .modifier });
-    _ = bevel.listItem(txn, siv.widgetGetPart(cube, .content, 0), .{ .label = "Material", .id = 103, .icon = .material });
-    _ = bevel.listItem(txn, siv.widgetGetPart(coll, .content, 0), .{ .label = "Camera", .id = 104, .icon = .outliner_ob_camera });
-    const lights = bevel.treeItem(txn, siv.widgetGetPart(tree, .content, 0), .{ .label = "Lights", .id = 105, .icon = .outliner_collection, .expanded = false });
-    _ = bevel.listItem(txn, siv.widgetGetPart(lights, .content, 0), .{ .label = "Sun", .id = 106, .icon = .outliner_ob_light });
-    _ = bevel.listItem(txn, siv.widgetGetPart(tree, .content, 0), .{ .label = "World", .id = 107, .icon = .world, .detail = "1 user" });
-    siv.on(txn, tree, .select, onListSelect, null, demo);
-}
+// ---------------------------------------------------------------------------
+// Modifiers
 
 var demo_ramp: bevel.ColorRamp = blk: {
-    var r: bevel.ColorRamp = .default;
-    r.pos[2] = 0.45;
-    r.col[2] = .{ 0.9, 0.35, 0.1, 1 };
-    r.len = 3;
-    r.active = 2;
-    break :blk r;
+    var ramp: bevel.ColorRamp = .default;
+    ramp.pos[0] = 0;
+    ramp.col[0] = .{ 0.05, 0.05, 0.2, 1 };
+    ramp.pos[1] = 0.45;
+    ramp.col[1] = .{ 0.9, 0.3, 0.1, 1 };
+    ramp.pos[2] = 1;
+    ramp.col[2] = .{ 1, 0.95, 0.6, 1 };
+    ramp.len = 3;
+    ramp.interpolation = .ease;
+    break :blk ramp;
 };
-var demo_curve: bevel.Curve = blk: {
+
+/// The C, R, G and B channels' curves.
+var demo_curves: [4]bevel.Curve = blk: {
     var c: bevel.Curve = .default;
-    c.pts[2] = .{ 0.35, 0.6 };
-    c.len = 3;
-    break :blk c;
+    c.pts[0] = .{ 0, 0 };
+    c.pts[1] = .{ 0.3, 0.18 };
+    c.pts[2] = .{ 0.7, 0.85 };
+    c.pts[3] = .{ 1, 1 };
+    c.len = 4;
+    break :blk .{ c, .default, .default, .default };
 };
+var curve_node: siv.Node = .null;
+
+fn onChannel(_: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+    const txn = siv.txnBegin(e.window) catch return .handled;
+    bevel.setCurve(txn, curve_node, &demo_curves[@min(e.index, 3)]);
+    siv.txnCommit(txn) catch {};
+    return .handled;
+}
+
+fn modifiersPage(demo: *Demo, txn: siv.Txn, parent: siv.Node) void {
+    const col = page(txn, parent);
+    const top = bevel.row(txn, col, .{});
+    siv.on(txn, bevel.button(txn, top, .{ .label = "Add Modifier", .icon = .add }), .activate, onButton, null, demo);
+    const options = bevel.button(txn, top, .{ .label = "Modifier Options", .icon = .preferences, .icon_only = true, .emboss = false });
+    bevel.setWeight(txn, options, 0);
+
+    const subdiv = bevel.panel(txn, col, .{ .label = "Subdivision", .icon = .modifier });
+    const s = content(subdiv);
+    _ = bevel.enumRow(txn, s, .{ .options = &.{ "Catmull-Clark", "Simple" }, .label = "Subdivision Type" });
+    var r = prop(txn, s, "Levels Viewport");
+    _ = bevel.number(txn, r, .{ .value = 1, .integer = true, .min = 0, .max = 6 });
+    decorate(txn, r);
+    r = prop(txn, s, "Render");
+    _ = bevel.number(txn, r, .{ .value = 2, .integer = true, .min = 0, .max = 6 });
+    decorate(txn, r);
+    _ = bevel.checkbox(txn, s, .{ .label = "Optimal Display", .value = true });
+
+    const ramp = bevel.panel(txn, col, .{ .label = "Color Ramp", .icon = .texture });
+    _ = bevel.colorRamp(txn, content(ramp), .{ .ramp = &demo_ramp });
+
+    const curves = bevel.panel(txn, col, .{ .label = "RGB Curves", .icon = .curve_data });
+    siv.on(txn, bevel.enumRow(txn, content(curves), .{ .options = &.{ "C", "R", "G", "B" }, .label = "Channel" }), .change, onChannel, null, null);
+    curve_node = bevel.curveMapping(txn, content(curves), .{ .curve = &demo_curves[0], .height = 8 });
+}
+
+// ---------------------------------------------------------------------------
+// Material
+
 const histogram_bins = blk: {
     @setEvalBranchQuota(20000);
-    var bins: [64 * 3]f32 = undefined;
-    for (0..64) |i| {
-        const x = @as(f32, @floatFromInt(i)) / 63.0;
-        bins[i * 3 + 0] = 0.9 * @exp(-(x - 0.3) * (x - 0.3) * 30);
-        bins[i * 3 + 1] = 0.8 * @exp(-(x - 0.5) * (x - 0.5) * 40);
-        bins[i * 3 + 2] = 0.7 * @exp(-(x - 0.75) * (x - 0.75) * 25);
+    var bins: [48 * 3]f32 = undefined;
+    for (0..48) |i| {
+        const x = @as(f32, @floatFromInt(i)) / 47.0;
+        bins[i * 3 + 0] = 0.25 + 0.7 * x * (1 - x) * 4 * @abs(@sin(x * 7)) * 0.5;
+        bins[i * 3 + 1] = 0.2 + 0.6 * (1 - @abs(x - 0.45) * 2) * (1 - @abs(x - 0.45) * 2);
+        bins[i * 3 + 2] = 0.15 + 0.5 * x * x;
     }
     break :blk bins;
 };
 
-fn colorPage(demo: *Demo, txn: siv.Txn, page: siv.Node) void {
+fn materialPage(demo: *Demo, txn: siv.Txn, parent: siv.Node) void {
     _ = demo;
-    const both = siv.flex(txn, page, .{ .axis = .row, .align_items = .start });
-    const col = column(txn, both, 260);
-    heading(txn, col, "Swatches");
-    const swatches = bevel.row(txn, col, .{});
-    _ = bevel.colorSwatch(txn, swatches, .{ .color = .{ 0.8, 0.25, 0.1, 1 }, .label = "Base Color" });
-    _ = bevel.colorSwatch(txn, swatches, .{ .color = .{ 0.1, 0.5, 0.9, 0.4 }, .label = "Tint", .kind = .square });
-    heading(txn, col, "Picker");
-    _ = bevel.colorPicker(txn, col, .{ .color = .{ 0.2, 0.7, 0.4, 1 } });
+    const col = page(txn, parent);
+    _ = bevel.idSelector(txn, col, .{ .items = &.{ "Material", "Metal", "Glass" }, .icon = .material, .label = "Material" });
 
-    const right = column(txn, both, 300);
-    heading(txn, right, "Colour Ramp");
-    _ = bevel.colorRamp(txn, right, .{ .ramp = &demo_ramp });
-    heading(txn, right, "Curve");
-    _ = bevel.curveMapping(txn, right, .{ .curve = &demo_curve, .height = 6 });
-    heading(txn, right, "Direction and Histogram");
-    const r = siv.flex(txn, right, .{ .axis = .row, .gap = 8, .align_items = .start });
-    _ = bevel.normalBall(txn, r, .{ .direction = .{ 0.4, 0.5, 0.77 } });
-    const hist = bevel.histogram(txn, r, .{ .bins = &histogram_bins, .channels = 3, .height = 4 });
-    siv.setLayout(txn, hist, .{ .grow = 1, .basis = .{ .unit = .px, .value = 0 } });
+    const preview = bevel.panel(txn, col, .{ .label = "Preview" });
+    _ = bevel.gridView(txn, content(preview), .{ .tile = 3.6, .rows = 2, .label = "Material Previews", .tiles = &.{
+        .{ .label = "Metal", .color = .{ 0.7, 0.72, 0.75, 1 } },
+        .{ .label = "Gold", .color = .{ 0.95, 0.75, 0.3, 1 } },
+        .{ .label = "Glass", .color = .{ 0.6, 0.85, 0.95, 1 } },
+        .{ .label = "Rubber", .color = .{ 0.15, 0.15, 0.15, 1 } },
+        .{ .label = "Emission", .color = .{ 1, 0.5, 0.2, 1 } },
+        .{ .label = "Wood", .color = .{ 0.5, 0.3, 0.15, 1 } },
+        .{ .label = "World", .icon = .world },
+        .{ .label = "Node", .icon = .node },
+    } });
+
+    const surface = bevel.panel(txn, col, .{ .label = "Surface", .icon = .material });
+    const s = content(surface);
+    var r = prop(txn, s, "Base Color");
+    _ = bevel.colorSwatch(txn, r, .{ .color = .{ 0.8, 0.2, 0.15, 1 }, .label = "Base Color" });
+    decorate(txn, r);
+    r = prop(txn, s, "Emission");
+    _ = bevel.colorSwatch(txn, r, .{ .color = .{ 1, 0.6, 0.2, 0.5 }, .kind = .square, .label = "Emission" });
+    decorate(txn, r);
+    r = prop(txn, s, "Metallic");
+    _ = bevel.slider(txn, r, .{ .value = 0, .step = 0.05 });
+    decorate(txn, r);
+    r = prop(txn, s, "Roughness");
+    _ = bevel.slider(txn, r, .{ .value = 0.5, .step = 0.05 });
+    decorate(txn, r);
+    r = prop(txn, s, "IOR");
+    _ = bevel.number(txn, r, .{ .value = 1.45, .min = 1, .max = 4, .step = 0.01 });
+    decorate(txn, r);
+
+    const normal = bevel.panel(txn, col, .{ .label = "Normal" });
+    const n = siv.flex(txn, content(normal), .{ .axis = .row, .gap = 8, .align_items = .center });
+    _ = bevel.normalBall(txn, n, .{ .direction = .{ 0.3, 0.5, 0.8 } });
+    const words = bevel.column(txn, n, .{});
+    siv.setLayout(txn, words, .{ .grow = 1 });
+    _ = bevel.label(txn, words, .{ .label = "Drag the ball to aim" });
+    _ = bevel.label(txn, words, .{ .label = "the light direction." });
+
+    const hist = bevel.panel(txn, col, .{ .label = "Histogram" });
+    _ = bevel.histogram(txn, content(hist), .{ .bins = &histogram_bins, .channels = 3 });
 }
 
-var noise_in = [_]N.Socket{ .{ .name = "Vector", .type = .vector }, .{ .name = "Scale", .value = 5 }, .{ .name = "Detail", .value = 2 } };
-var ramp_in = [_]N.Socket{.{ .name = "Fac", .value = 0.5 }};
-var bump_in = [_]N.Socket{ .{ .name = "Strength", .value = 1 }, .{ .name = "Height", .value = 1 } };
-var bsdf_in = [_]N.Socket{
-    .{ .name = "Base Color", .type = .color },
-    .{ .name = "Metallic", .value = 0 },
-    .{ .name = "Roughness", .value = 0.5 },
-    .{ .name = "Normal", .type = .vector },
+// ---------------------------------------------------------------------------
+// Outliner
+
+const Row = struct { label: []const u8, node: siv.Node = .null };
+var tree_rows: [16]Row = undefined;
+var tree_row_count: usize = 0;
+
+fn treeRow(txn: siv.Txn, parent: siv.Node, label: []const u8, icon: bevel.Icon, tree: bool, expanded: bool) siv.Node {
+    const opts: bevel.ItemOptions = .{ .label = label, .icon = icon, .id = @intCast(tree_row_count), .expanded = expanded };
+    const node = if (tree) bevel.treeItem(txn, parent, opts) else bevel.listItem(txn, parent, opts);
+    tree_rows[tree_row_count] = .{ .label = label, .node = node };
+    tree_row_count += 1;
+    return node;
+}
+
+fn onTreeSelect(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+    if (e.index < tree_row_count) demoOf(user_data).setStatus("Selected {s}", .{tree_rows[e.index].label});
+    return .handled;
+}
+
+fn onTreeToggle(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+    const names = [_][]const u8{ "Hide", "Disable Selection", "Disable in Renders" };
+    demoOf(user_data).setStatus("{s}: {s}", .{ names[@min(e.index, 2)], if (e.value != 0) "on" else "off" });
+    return .handled;
+}
+
+fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
+    if (needle.len > haystack.len) return false;
+    for (0..haystack.len - needle.len + 1) |i| {
+        if (std.ascii.eqlIgnoreCase(haystack[i .. i + needle.len], needle)) return true;
+    }
+    return false;
+}
+
+/// Shows the rows whose names have the text in them.
+fn onFilter(_: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+    const text = bevel.widget.eventText(e);
+    const txn = siv.txnBegin(e.window) catch return .handled;
+    for (tree_rows[0..tree_row_count]) |row| {
+        siv.setHidden(txn, row.node, text.len > 0 and !containsIgnoreCase(row.label, text));
+    }
+    siv.txnCommit(txn) catch {};
+    return .handled;
+}
+
+fn onListAdd(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+    const demo = demoOf(user_data);
+    var buf: [32]u8 = undefined;
+    const name = std.fmt.bufPrint(&buf, "Object.{d:0>3}", .{demo.ui_list_len}) catch return .handled;
+    const txn = siv.txnBegin(e.window) catch return .handled;
+    _ = bevel.listItem(txn, content(demo.ui_list), .{ .label = name, .icon = .object_data, .id = demo.ui_list_len });
+    siv.txnCommit(txn) catch return .handled;
+    demo.ui_list_len += 1;
+    return .handled;
+}
+
+fn onListRemove(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+    const demo = demoOf(user_data);
+    const last = siv.nodeGetRelated(content(demo.ui_list), .last_child);
+    if (last == .null) return .handled;
+    const txn = siv.txnBegin(e.window) catch return .handled;
+    siv.remove(txn, last);
+    siv.txnCommit(txn) catch return .handled;
+    demo.ui_list_len -|= 1;
+    return .handled;
+}
+
+fn outlinerPage(demo: *Demo, txn: siv.Txn, parent: siv.Node) void {
+    const col = page(txn, parent);
+    siv.on(txn, bevel.searchField(txn, col, .{ .label = "Filter" }), .change, onFilter, null, null);
+
+    tree_row_count = 0;
+    demo.tree = bevel.listBox(txn, col, .{ .rows = 9, .label = "Outliner", .columns = &.{ .hide, .select, .render } });
+    const scene = treeRow(txn, content(demo.tree), "Scene Collection", .scene_data, true, true);
+    _ = treeRow(txn, content(scene), "Camera", .camera_data, false, true);
+    _ = treeRow(txn, content(scene), "Light", .light, false, true);
+    const props = treeRow(txn, content(scene), "Props", .outliner_collection, true, true);
+    inline for (.{ .{ "Cube", "Cube Mesh" }, .{ "Suzanne", "Suzanne Mesh" }, .{ "Plane", "Plane Mesh" } }) |names| {
+        const object = treeRow(txn, content(props), names[0], .object_data, true, false);
+        _ = treeRow(txn, content(object), names[1], .mesh_data, false, true);
+        _ = treeRow(txn, content(object), "Material", .material, false, true);
+    }
+    siv.on(txn, demo.tree, .select, onTreeSelect, null, demo);
+    siv.on(txn, demo.tree, .change, onTreeToggle, null, demo);
+
+    const ui = bevel.panel(txn, col, .{ .label = "UI List" });
+    demo.ui_list = bevel.listBox(txn, content(ui), .{ .rows = 5, .label = "Objects" });
+    const names = [_][]const u8{ "Cube", "Camera", "Light", "Suzanne", "Plane", "Cylinder", "Empty", "Torus" };
+    for (names, 0..) |name, i| _ = bevel.listItem(txn, content(demo.ui_list), .{ .label = name, .icon = .object_data, .id = @intCast(i) });
+    demo.ui_list_len = names.len;
+    const buttons = bevel.row(txn, content(ui), .{});
+    const add = bevel.button(txn, buttons, .{ .label = "Add", .icon = .add, .icon_only = true });
+    const remove = bevel.button(txn, buttons, .{ .label = "Remove", .icon = .remove, .icon_only = true });
+    bevel.setWeight(txn, add, 0);
+    bevel.setWeight(txn, remove, 0);
+    siv.on(txn, add, .activate, onListAdd, null, demo);
+    siv.on(txn, remove, .activate, onListRemove, null, demo);
+}
+
+// ---------------------------------------------------------------------------
+// Preferences
+
+const addon_names = blk: {
+    var out: [24][]const u8 = undefined;
+    for (&out, 0..) |*name, i| name.* = std.fmt.comptimePrint("Add-on {d:0>2}", .{i});
+    break :blk out;
 };
-var out_in = [_]N.Socket{ .{ .name = "Surface", .type = .shader }, .{ .name = "Volume", .type = .shader } };
-var math_in = [_]N.Socket{ .{ .name = "Value", .value = 0.5 }, .{ .name = "Steps", .type = .int, .value = 4 } };
+
+fn buildViewportOptions(_: ?*anyopaque, txn: siv.Txn, popover: siv.Node) void {
+    _ = bevel.checkbox(txn, popover, .{ .label = "Show Gizmos", .value = true });
+    _ = bevel.checkbox(txn, popover, .{ .label = "Show Overlays", .value = true });
+    _ = bevel.slider(txn, popover, .{ .label = "Opacity", .value = 0.8 });
+}
+
+pub fn onTheme(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+    setTheme(demoOf(user_data), e.index == 1);
+    return .handled;
+}
+
+fn preferencesPage(demo: *Demo, txn: siv.Txn, parent: siv.Node) void {
+    const col = page(txn, parent);
+    const input = bevel.panel(txn, col, .{ .label = "Input", .icon = .preferences });
+    const i = content(input);
+    _ = bevel.hotkey(txn, prop(txn, i, "Search"), .{ .hotkey = .{ .key = .f3 }, .label = "Search" });
+    _ = bevel.hotkey(txn, prop(txn, i, "Render"), .{ .hotkey = .{ .key = .f12 }, .label = "Render" });
+    _ = bevel.enumRow(txn, prop(txn, i, "Emulate"), .{ .options = &.{ "Off", "3 Button", "Numpad" }, .axis = .column, .label = "Emulate" });
+
+    const paths = bevel.panel(txn, col, .{ .label = "File Paths" });
+    const p = content(paths);
+    _ = bevel.pathField(txn, prop(txn, p, "Fonts"), .{ .label = "Fonts", .text = "//fonts/" });
+    _ = bevel.pathField(txn, prop(txn, p, "Textures"), .{ .label = "Textures", .text = "//textures/" });
+    _ = bevel.textField(txn, prop(txn, p, "Temp"), .{ .label = "Temp", .placeholder = "Temporary directory" });
+
+    const addons = bevel.panel(txn, col, .{ .label = "Add-ons" });
+    _ = bevel.searchField(txn, content(addons), .{ .label = "Search Add-ons" });
+    // Five rows, then it scrolls (`ScrollView(..., rows=5)`).
+    const scroll = siv.scroll(txn, content(addons), .vertical);
+    siv.setLayout(txn, scroll, .{ .height = .{ .unit = .px, .value = 5 * (bevel.metrics.unit + 1) } });
+    const many = bevel.column(txn, scroll, .{});
+    for (addon_names, 0..) |name, k| _ = bevel.checkbox(txn, many, .{ .label = name, .value = k % 3 == 0 });
+
+    const interface = bevel.panel(txn, col, .{ .label = "Interface" });
+    const f = content(interface);
+    _ = bevel.popover(txn, f, .{ .label = "Viewport Options", .icon = .preferences, .build = buildViewportOptions });
+    const tabs_node = bevel.tabRow(txn, f, .{ .labels = &.{ "Resolution", "Text" }, .pages = true, .label = "Interface" });
+    _ = bevel.slider(txn, prop(txn, bevel.box(txn, siv.widgetGetPart(tabs_node, .panel, 0)), "Scale"), .{ .value = 1, .min = 0.5, .max = 2 });
+    _ = bevel.dropdown(txn, prop(txn, bevel.box(txn, siv.widgetGetPart(tabs_node, .panel, 1)), "Hinting"), .{ .options = &.{ "Auto", "None", "Slight", "Full" }, .label = "Hinting" });
+    const save = bevel.row(txn, f, .{});
+    siv.on(txn, bevel.button(txn, save, .{ .label = "Save Preferences", .icon = .file }), .activate, onSaved, null, demo);
+    _ = bevel.button(txn, save, .{ .label = "Disabled", .disabled = true });
+}
+
+fn onSaved(user_data: ?*anyopaque, _: siv.Node, _: *const siv.Event) callconv(.c) siv.EventResult {
+    demoOf(user_data).setStatus("Preferences saved", .{});
+    return .handled;
+}
+
+/// Switches the theme, and keeps the theme switch in step with it.
+pub fn setTheme(demo: *Demo, light: bool) void {
+    bevel.setTheme(demo.app, if (light) bevel.Theme.light else bevel.Theme.dark) catch return;
+    const txn = siv.txnBegin(demo.window) catch return;
+    siv.widgetSetValue(txn, demo.theme_switch, @floatFromInt(@intFromBool(light)));
+    siv.txnCommit(txn) catch {};
+}
+
+// ---------------------------------------------------------------------------
+// Nodes
+
+// Blender's node header colours: group, texture, converter, geometry.
+const NodeColor = @FieldType(N.Node, "color");
+const group_color: NodeColor = .{ .r = 0x3b, .g = 0x59, .b = 0x59 };
+const texture_color: NodeColor = .{ .r = 0x79, .g = 0x46, .b = 0x1d };
+const converter_color: NodeColor = .{ .r = 0x24, .g = 0x62, .b = 0x83 };
+const geometry_color: NodeColor = .{ .r = 0x1d, .g = 0x72, .b = 0x5e };
+
+var noise_in = [_]N.Socket{ .{ .name = "Scale", .value = 5 }, .{ .name = "Detail", .value = 2 }, .{ .name = "Roughness", .value = 0.5 } };
+var combine_in = [_]N.Socket{ .{ .name = "X", .value = 0 }, .{ .name = "Y", .value = 0 }, .{ .name = "Z", .value = 0 } };
+var setpos_in = [_]N.Socket{ .{ .name = "Geometry", .type = .geometry }, .{ .name = "Offset", .type = .vector } };
+var out_in = [_]N.Socket{.{ .name = "Geometry", .type = .geometry }};
+// BUI's locations, y up, moved into view with y down.
 var graph_nodes = [_]N.Node{
-    .{ .label = "Noise Texture", .x = 0, .y = 60, .color = .{ .r = 0x79, .g = 0x46, .b = 0x1d }, .inputs = &noise_in, .outputs = &.{ .{ .name = "Fac" }, .{ .name = "Color", .type = .color } } },
-    .{ .label = "Color Ramp", .x = 200, .y = 20, .color = .{ .r = 0x1f, .g = 0x5b, .b = 0x7f }, .inputs = &ramp_in, .outputs = &.{.{ .name = "Color", .type = .color }} },
-    .{ .label = "Bump", .x = 200, .y = 150, .color = .{ .r = 0x3c, .g = 0x3c, .b = 0x83 }, .inputs = &bump_in, .outputs = &.{.{ .name = "Normal", .type = .vector }} },
-    .{ .label = "Principled BSDF", .x = 400, .y = 40, .width = 170, .color = .{ .r = 0x2b, .g = 0x65, .b = 0x2b }, .inputs = &bsdf_in, .outputs = &.{.{ .name = "BSDF", .type = .shader }} },
-    .{ .label = "Material Output", .x = 630, .y = 60, .color = .{ .r = 0x4d, .g = 0x12, .b = 0x12 }, .inputs = &out_in },
-    .{ .label = "Math", .x = 0, .y = 240, .color = .{ .r = 0x1f, .g = 0x5b, .b = 0x7f }, .inputs = &math_in, .outputs = &.{.{ .name = "Value" }}, .selected = true },
+    .{ .label = "Group Input", .x = 0, .y = 200, .color = group_color, .outputs = &.{.{ .name = "Geometry", .type = .geometry }} },
+    .{ .label = "Noise Texture", .x = 0, .y = 30, .color = texture_color, .inputs = &noise_in, .outputs = &.{ .{ .name = "Fac" }, .{ .name = "Color", .type = .color } } },
+    .{ .label = "Combine XYZ", .x = 150, .y = 10, .color = converter_color, .inputs = &combine_in, .outputs = &.{.{ .name = "Vector", .type = .vector }} },
+    .{ .label = "Set Position", .x = 280, .y = 200, .color = geometry_color, .inputs = &setpos_in, .outputs = &.{.{ .name = "Geometry", .type = .geometry }} },
+    .{ .label = "Group Output", .x = 430, .y = 200, .color = group_color, .inputs = &out_in },
 };
 var graph_links: [32]N.Link = blk: {
     var links: [32]N.Link = undefined;
-    links[0] = .{ .from = 0, .out = 0, .to = 1, .in = 0 };
-    links[1] = .{ .from = 0, .out = 0, .to = 2, .in = 1 };
-    links[2] = .{ .from = 1, .out = 0, .to = 3, .in = 0 };
-    links[3] = .{ .from = 2, .out = 0, .to = 3, .in = 3 };
-    links[4] = .{ .from = 3, .out = 0, .to = 4, .in = 0 };
+    links[0] = .{ .from = 0, .out = 0, .to = 3, .in = 0 };
+    links[1] = .{ .from = 1, .out = 0, .to = 2, .in = 2 };
+    links[2] = .{ .from = 2, .out = 0, .to = 3, .in = 1 };
+    links[3] = .{ .from = 3, .out = 0, .to = 4, .in = 0 };
     break :blk links;
 };
-var graph: N.Graph = .{ .nodes = &graph_nodes, .links = &graph_links, .link_count = 5, .active = 5 };
+var graph: N.Graph = .{ .nodes = &graph_nodes, .links = &graph_links, .link_count = 4, .active = 3 };
 
 fn onGraph(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
     const changed = N.changedOf(e);
@@ -454,13 +475,31 @@ fn onGraph(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c
     return .handled;
 }
 
-fn nodesPage(demo: *Demo, txn: siv.Txn, page: siv.Node) void {
-    const header = bevel.areaHeader(txn, page);
-    _ = bevel.label(txn, header, .{ .label = "Drag nodes and sockets. Middle drag or two fingers pan, wheel or pinch zooms, Ctrl+right drag cuts links." });
-    const editor = bevel.nodeEditor(txn, page, .{ .graph = &graph });
+fn onEditorMenu(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+    const names = [_][]const u8{ "Frame All", "All", "Math", "Mix" };
+    demoOf(user_data).setStatus("Editor: {s}", .{names[@min(e.index, names.len - 1)]});
+    return .handled;
+}
+
+const view_items = [_]bevel.MenuItem{.{ .label = "Frame All", .id = 0 }};
+const select_items = [_]bevel.MenuItem{.{ .label = "All", .id = 1 }};
+const add_items = [_]bevel.MenuItem{ .{ .label = "Math", .id = 2 }, .{ .label = "Mix", .id = 3 } };
+
+/// A Geometry Node Editor area (`nodes_page`).
+fn nodesPage(demo: *Demo, txn: siv.Txn, parent: siv.Node) void {
+    const header = bevel.areaHeader(txn, parent);
+    _ = bevel.label(txn, header, .{ .label = "Geometry Node Editor", .icon = .geometry_nodes });
+    const bar = bevel.menuBar(txn, header);
+    inline for (.{ .{ "View", &view_items }, .{ "Select", &select_items }, .{ "Add", &add_items } }) |m| {
+        siv.on(txn, bevel.menuButton(txn, bar, .{ .label = m[0], .items = m[1] }), .select, onEditorMenu, null, demo);
+    }
+    const editor = bevel.nodeEditor(txn, parent, .{ .graph = &graph });
     siv.setLayout(txn, editor, .{ .grow = 1 });
     siv.on(txn, editor, .change, onGraph, null, demo);
 }
+
+// ---------------------------------------------------------------------------
+// Files and icons, beyond BUI's demo
 
 fn onFileChosen(user_data: ?*anyopaque, _: siv.Node, _: *const siv.Event) callconv(.c) siv.EventResult {
     const demo = demoOf(user_data);
@@ -475,15 +514,14 @@ fn onFileCancel(user_data: ?*anyopaque, _: siv.Node, _: *const siv.Event) callco
 
 var bookmarks: [3]bevel.Bookmark = undefined;
 
-fn filesPage(demo: *Demo, txn: siv.Txn, page: siv.Node) void {
+fn filesPage(demo: *Demo, txn: siv.Txn, parent: siv.Node) void {
     bookmarks = .{
         .{ .label = "Home", .path = demo.home, .icon = .home },
         .{ .label = "Root", .path = "/", .icon = .disk_drive },
         .{ .label = "Temporary", .path = "/tmp" },
     };
-    const holder = siv.flex(txn, page, .{ .axis = .column, .align_items = .stretch });
-    siv.setLayout(txn, holder, .{ .padding = .{ .start = 12, .end = 12, .top = 10, .bottom = 12 } });
-    const browser = bevel.fileBrowser(txn, holder, .{ .browser = &demo.files, .bookmarks = &bookmarks, .rows = 16 });
+    const col = page(txn, parent);
+    const browser = bevel.fileBrowser(txn, col, .{ .browser = &demo.files, .bookmarks = &bookmarks, .rows = 24 });
     siv.on(txn, browser, .select, onFileChosen, null, demo);
     siv.on(txn, browser, .close, onFileCancel, null, demo);
 }
@@ -491,7 +529,7 @@ fn filesPage(demo: *Demo, txn: siv.Txn, page: siv.Node) void {
 const icon_cell: f32 = 28;
 
 fn iconsMeasure(_: ?*anyopaque, _: siv.Node, c: *const siv.Constraints) callconv(.c) siv.Size {
-    const width = if (std.math.isInf(c.max_width)) 600 else c.max_width;
+    const width = if (std.math.isInf(c.max_width)) 480 else c.max_width;
     const per_row = @max(1, @floor(width / icon_cell));
     const count: f32 = @floatFromInt(std.enums.values(bevel.Icon).len);
     return .{ .width = width, .height = @ceil(count / per_row) * icon_cell };
@@ -508,41 +546,88 @@ fn iconsDraw(_: ?*anyopaque, _: siv.Node, d: siv.Draw, w: f32, _: f32) callconv(
     }
 }
 
-fn iconsPage(demo: *Demo, txn: siv.Txn, page: siv.Node) void {
-    _ = demo;
-    const holder = siv.flex(txn, page, .{ .axis = .column, .align_items = .stretch });
-    siv.setLayout(txn, holder, .{ .padding = .{ .start = 12, .end = 12, .top = 10, .bottom = 12 } });
-    const canvas = siv.canvas(txn, holder, .{ .draw = iconsDraw, .measure = iconsMeasure });
+fn iconsPage(txn: siv.Txn, parent: siv.Node) void {
+    const col = page(txn, parent);
+    const canvas = siv.canvas(txn, col, .{ .draw = iconsDraw, .measure = iconsMeasure });
     siv.setSemantics(txn, canvas, .{ .role = .image, .label = "Blender's icons" });
 }
 
+// ---------------------------------------------------------------------------
+// The window's menus and the pie
+
+pub const Command = enum(u32) { open, quit, preferences };
+
+pub const file_menu = [_]bevel.MenuItem{
+    .{ .label = "Open...", .icon = .file_folder, .shortcut = "Ctrl O", .id = @backingInt(Command.open) },
+    .separator,
+    .{ .label = "Quit", .shortcut = "Ctrl Q", .id = @backingInt(Command.quit) },
+};
+pub const edit_menu = [_]bevel.MenuItem{
+    .{ .label = "Preferences...", .icon = .preferences, .id = @backingInt(Command.preferences) },
+};
+
+pub fn run(demo: *Demo, command: Command) void {
+    switch (command) {
+        .open => goTo(demo, .files),
+        .preferences => goTo(demo, .preferences),
+        .quit => siv.appQuit(demo.app) catch {},
+    }
+}
+
+pub fn onCommand(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+    run(demoOf(user_data), @fromBackingInt(@intCast(e.index)));
+    return .handled;
+}
+
+/// Shows a page and selects its side tab.
+pub fn goTo(demo: *Demo, p: Page) void {
+    const txn = siv.txnBegin(demo.window) catch return;
+    siv.widgetSetValue(txn, demo.side_tabs, @floatFromInt(@backingInt(p)));
+    show(demo, txn, @backingInt(p));
+    siv.txnCommit(txn) catch {};
+}
+
+pub const pie_items = [_]bevel.PieItem{
+    .{ .label = "Object Mode", .icon = .object_datamode },
+    .{ .label = "Edit Mode", .icon = .editmode_hlt },
+    .{ .label = "Sculpt Mode", .icon = .sculptmode_hlt },
+    .{ .label = "Vertex Paint", .icon = .brush_data },
+    .{ .label = "Weight Paint", .icon = .brush_data },
+    .{ .label = "Texture Paint", .icon = .texture },
+};
+
+pub fn onPie(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+    demoOf(user_data).setStatus("{s}", .{pie_items[@min(e.index, pie_items.len - 1)].label});
+    return .handled;
+}
+
+// ---------------------------------------------------------------------------
+
 /// Builds every page under `parent`, all but the first hidden.
 pub fn build(demo: *Demo, txn: siv.Txn, parent: siv.Node) void {
-    inline for (comptime std.enums.values(Page), 0..) |page, i| {
-        // The node editor and the file browser fill the page; the others
-        // scroll when the window is shorter than they are.
-        const node = if (page == .nodes)
+    inline for (comptime std.enums.values(Page), 0..) |p, i| {
+        // The node editor fills its page; the others scroll when the
+        // window is shorter than they are.
+        const node = if (p == .nodes)
             siv.flex(txn, parent, .{ .axis = .column, .align_items = .stretch })
         else
             siv.scroll(txn, parent, .vertical);
         siv.setLayout(txn, node, .{ .align_x = .stretch, .align_y = .stretch });
         siv.setHidden(txn, node, i != 0);
         demo.pages[i] = node;
-        switch (page) {
-            .basics => basics(demo, txn, node),
-            .numbers => numbers(demo, txn, node),
-            .text => textPage(demo, txn, node),
-            .menus => menusPage(demo, txn, node),
-            .panels => panelsPage(demo, txn, node),
-            .views => viewsPage(demo, txn, node),
-            .color => colorPage(demo, txn, node),
+        switch (p) {
+            .object => objectPage(demo, txn, node),
+            .modifiers => modifiersPage(demo, txn, node),
+            .material => materialPage(demo, txn, node),
+            .outliner => outlinerPage(demo, txn, node),
+            .preferences => preferencesPage(demo, txn, node),
             .nodes => nodesPage(demo, txn, node),
             .files => filesPage(demo, txn, node),
-            .icons => iconsPage(demo, txn, node),
+            .icons => iconsPage(txn, node),
         }
     }
 }
 
 pub fn show(demo: *Demo, txn: siv.Txn, index: usize) void {
-    for (demo.pages, 0..) |page, i| siv.setHidden(txn, page, i != index);
+    for (demo.pages, 0..) |p, i| siv.setHidden(txn, p, i != index);
 }

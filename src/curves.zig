@@ -443,6 +443,15 @@ const CurveWidget = struct {
     }
 };
 
+/// Shows and edits `curve` in a `curveMapping` instead, such as another
+/// channel's.
+pub fn setCurve(txn: siv.Txn, node: siv.Node, curve: *Curve) void {
+    const self = widget.get(CurveWidget, node) orelse return siv.txnFail(txn, .error_invalid_argument);
+    self.curve = curve;
+    self.dragging = false;
+    siv.invalidate(txn, node);
+}
+
 /// A curve through draggable points, mapping 0..1 to 0..1.
 pub fn curveMapping(txn: siv.Txn, parent: siv.Node, opts: CurveOptions) siv.Node {
     const curve = opts.curve;

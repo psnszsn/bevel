@@ -270,3 +270,55 @@ test "a label longer than a widget holds fails the transaction" {
     try std.testing.expectError(error.LimitExceeded, siv.txnCommit(txn));
     _ = try t.find(.button, "Render");
 }
+
+test "decorator: a click keys it and reports it; it keeps its own width in a row" {
+    var t = try h.Harness.init();
+    defer t.deinit();
+    var rec: h.Recorder = .{};
+    const txn = try siv.txnBegin(t.window);
+    const r = bevel.row(txn, t.page, .{});
+    _ = bevel.number(txn, r, .{ .label = "Scale" });
+    const dot = bevel.decorator(txn, r, .{ .label = "Animate Scale" });
+    siv.on(txn, dot, .change, h.Recorder.handler, null, &rec);
+    try siv.txnCommit(txn);
+    try t.settle();
+
+    try std.testing.expectApproxEqAbs(bevel.metrics.unit, (try t.find(.toggle_button, "Animate Scale")).bounds.width, 0.01);
+    try t.click(.toggle_button, "Animate Scale");
+    try std.testing.expectEqual(1, rec.count);
+    try std.testing.expectEqual(1, try siv.widgetGetValue(dot));
+    try std.testing.expectEqual(.on, (try t.find(.toggle_button, "Animate Scale")).pressed);
+}
+
+test "split: the first child takes its factor of the width, the second the rest" {
+    var t = try h.Harness.init();
+    defer t.deinit();
+    const txn = try siv.txnBegin(t.window);
+    const s = bevel.split(txn, t.page, .{ .factor = 0.4 });
+    _ = bevel.label(txn, s, .{ .label = "Scale", .alignment = .right });
+    _ = bevel.button(txn, s, .{ .label = "Value" });
+    try siv.txnCommit(txn);
+    try t.settle();
+    const l = (try t.find(.label, "Scale")).bounds;
+    const v = (try t.find(.button, "Value")).bounds;
+    const gap = 0.4 * bevel.metrics.unit;
+    try std.testing.expectApproxEqAbs((l.width + v.width) * 0.4, l.width, 1);
+    try std.testing.expectApproxEqAbs(l.x + l.width + gap, v.x, 1);
+}
+
+test "grid: checkboxes two to a row, in equal columns" {
+    var t = try h.Harness.init();
+    defer t.deinit();
+    const txn = try siv.txnBegin(t.window);
+    const g = bevel.grid(txn, t.page, .{ .columns = 2 });
+    inline for (.{ "Camera", "Diffuse", "Glossy" }) |name| _ = bevel.checkbox(txn, g, .{ .label = name });
+    try siv.txnCommit(txn);
+    try t.settle();
+    const a = (try t.find(.checkbox, "Camera")).bounds;
+    const b = (try t.find(.checkbox, "Diffuse")).bounds;
+    const c = (try t.find(.checkbox, "Glossy")).bounds;
+    try std.testing.expectApproxEqAbs(a.y, b.y, 0.01);
+    try std.testing.expectApproxEqAbs(a.width, b.width, 1);
+    try std.testing.expectApproxEqAbs(a.x, c.x, 0.01);
+    try std.testing.expect(c.y > a.y);
+}

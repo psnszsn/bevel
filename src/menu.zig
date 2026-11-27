@@ -63,7 +63,7 @@ const separator_h: f32 = 0.3 * theme.unit;
 /// What a popup shows: menu items, or plain labels (a dropdown's options).
 const Source = union(enum) {
     items: []const Item,
-    labels: struct { options: []const []const u8, selected: u32 },
+    labels: struct { options: []const []const u8, selected: u32, icons: []const icons.Icon = &.{} },
 
     fn len(self: Source) u32 {
         return @intCast(switch (self) {
@@ -75,7 +75,7 @@ const Source = union(enum) {
     fn at(self: Source, i: u32) Item {
         return switch (self) {
             .items => |s| s[i],
-            .labels => |l| .{ .label = l.options[i], .id = i },
+            .labels => |l| .{ .label = l.options[i], .id = i, .icon = if (i < l.icons.len) l.icons[i] else .none },
         };
     }
 };
@@ -507,12 +507,21 @@ const Opener = struct {
     icon_node: siv.Node = .null,
     text_node: siv.Node = .null,
     chevron: siv.Node = .null,
+    option_icons: []const icons.Icon = &.{},
+    icon_only: bool = false,
 
     const Kind = enum { pulldown, dropdown, popover };
 
     fn text(self: *const Opener) []const u8 {
+        if (self.icon_only and self.shownIcon() != .none) return "";
         if (self.kind == .dropdown and self.selected < self.options.len) return self.options[self.selected];
         return self.core.label;
+    }
+
+    /// A dropdown shows its option's icon, if its options have them.
+    fn shownIcon(self: *const Opener) icons.Icon {
+        if (self.kind == .dropdown and self.selected < self.option_icons.len) return self.option_icons[self.selected];
+        return self.icon;
     }
 
     pub fn apply(self: *Opener, txn: siv.Txn) void {
@@ -548,7 +557,7 @@ const Opener = struct {
         const rect = siv.nodeGetRect(self.core.node) catch return;
         self.popup = open(window, self.core.node, .{
             .source = switch (self.kind) {
-                .dropdown => .{ .labels = .{ .options = self.options, .selected = self.selected } },
+                .dropdown => .{ .labels = .{ .options = self.options, .selected = self.selected, .icons = self.option_icons } },
                 else => .{ .items = self.items },
             },
             .owner = self.core.node,
@@ -691,7 +700,8 @@ const Opener = struct {
     }
 
     fn minWidth(self: *const Opener) f32 {
-        const icon_w: f32 = if (self.icon != .none) theme.unit else 0;
+        const icon_w: f32 = if (self.shownIcon() != .none) theme.unit else 0;
+        if (self.icon_only and icon_w > 0) return icon_w + chevron_w;
         return switch (self.kind) {
             .pulldown => state.textWidth(self.core.label) + theme.pad,
             .popover => state.textWidth(self.core.label) + 2 * theme.pad + theme.unit + icon_w,
@@ -724,8 +734,9 @@ const Opener = struct {
         // `widget_menubut`: a button with a chevron at its end.
         flags.select = is_open;
         const colors = draw.widgetState(t.menu, flags);
-        face.style(txn, &self.core, self.face, .{ .colors = colors, .padding = .{ .start = if (self.icon != .none) 0 else theme.pad } });
-        face.setIcon(txn, self.icon_node, self.icon, colors.text);
+        const icon = self.shownIcon();
+        face.style(txn, &self.core, self.face, .{ .colors = colors, .padding = .{ .start = if (icon != .none) 0 else theme.pad } });
+        face.setIcon(txn, self.icon_node, icon, colors.text);
         face.setTextColor(txn, self.text_node, colors.text, .left);
         siv.invalidate(txn, self.chevron);
     }
@@ -798,6 +809,11 @@ pub fn menuButton(txn: siv.Txn, parent: siv.Node, opts: MenuButtonOptions) siv.N
 
 pub const DropdownOptions = struct {
     options: []const []const u8,
+    /// An icon for each option, shown with it in the list and on the
+    /// button while it is chosen.  Borrowed: must outlive the widget.
+    icons: []const icons.Icon = &.{},
+    /// Show only the chosen option's icon (Blender's ID browse button).
+    icon_only: bool = false,
     selected: u32 = 0,
     /// The accessible name.
     label: []const u8 = "",
@@ -815,6 +831,8 @@ pub fn dropdown(txn: siv.Txn, parent: siv.Node, opts: DropdownOptions) siv.Node 
     }
     const self = Opener.build(txn, parent, opts.label, .dropdown, opts.icon) orelse return .null;
     self.options = options;
+    self.option_icons = opts.icons;
+    self.icon_only = opts.icon_only;
     self.selected = opts.selected;
     self.core.disabled = opts.disabled;
     self.apply(txn);

@@ -46,10 +46,7 @@ fn flexLayout(txn: siv.Txn, parent: siv.Node, axis: siv.Axis, opts: LayoutOption
     const l = widget.create(widget.Layout, txn, node, "") orelse return .null;
     l.axis = axis;
     l.joined = opts.joined;
-    const in_row = if (widget.get(widget.Layout, parent)) |pl| pl.axis == .row else false;
-    if (in_row) {
-        siv.setDefaultLayout(txn, node, .{ .grow = 1, .basis = .{ .unit = .px, .value = 0 } });
-    } else widget.rigid(txn, node);
+    siv.setDefaultLayout(txn, node, widget.share(node, 1));
     return node;
 }
 
@@ -58,9 +55,54 @@ pub fn column(txn: siv.Txn, parent: siv.Node, opts: LayoutOptions) siv.Node {
     return flexLayout(txn, parent, .column, opts);
 }
 
-/// A row of widgets sharing its width equally.
+/// A row of widgets sharing its width equally, or by their weights
+/// (`setWeight`).
 pub fn row(txn: siv.Txn, parent: siv.Node, opts: LayoutOptions) siv.Node {
     return flexLayout(txn, parent, .row, opts);
+}
+
+pub const GridOptions = struct {
+    /// Equal-width columns; widgets fill them row by row.
+    columns: u8 = 2,
+};
+
+/// Widgets in equal-width columns (BUI's grid flow), as Blender lays out
+/// checkboxes two to a row.
+pub fn grid(txn: siv.Txn, parent: siv.Node, opts: GridOptions) siv.Node {
+    if (opts.columns == 0 or opts.columns > 16) {
+        siv.txnFail(txn, .error_invalid_argument);
+        return .null;
+    }
+    var tracks: [16]siv.Track = undefined;
+    for (tracks[0..opts.columns]) |*tr| tr.* = .{ .unit = .fr, .value = 1 };
+    const node = siv.grid(txn, parent, .{
+        .columns = tracks[0..opts.columns],
+        // A row's gap between columns, a column's between rows.
+        .column_gap = theme.pad / 2,
+        .row_gap = spacing,
+    });
+    if (node == .null) return node;
+    siv.setDefaultLayout(txn, node, widget.share(node, 1));
+    return node;
+}
+
+pub const SplitOptions = struct {
+    /// The first child's share of the width; the second takes the rest.
+    factor: f32 = 0.4,
+};
+
+/// A property split (Blender's `layout.split`): a row of two, the first
+/// `factor` of the width, the columns 0.4 units apart.  Put a right-aligned
+/// label in the first and the value in the second for a property row.
+pub fn split(txn: siv.Txn, parent: siv.Node, opts: SplitOptions) siv.Node {
+    if (!(opts.factor > 0 and opts.factor < 1)) {
+        siv.txnFail(txn, .error_invalid_argument);
+        return .null;
+    }
+    const node = flexLayout(txn, parent, .row, .{ .gap = 0.4 * theme.unit });
+    if (node == .null) return node;
+    widget.get(widget.Layout, node).?.split = opts.factor;
+    return node;
 }
 
 // ---------------------------------------------------------------------------
@@ -279,6 +321,14 @@ pub const ToggleOptions = struct {
     alignment: draw.Align = .center,
     /// Toggle only.
     icon: icons.Icon = .none,
+    /// Toggle only: the icon while on (an eye open and shut).
+    icon_on: icons.Icon = .none,
+    /// Toggle only: without it the toggle is flat, as in headers and the
+    /// outliner, and shows on by its icon.
+    emboss: bool = true,
+    /// Show the icon (a checkbox: the box) alone; the label is the
+    /// accessible name and the tooltip.
+    icon_only: bool = false,
     /// Checkbox only: neither on nor off.
     indeterminate: bool = false,
 };
@@ -321,15 +371,29 @@ const Toggle = struct {
         }
         const t = &state.theme;
         if (!self.checkbox) {
-            self.core.min_w = labelWidth(self.core.label, self.content.which);
+            // `toggle_draw`: on shows pressed when embossed; flat, by its icon.
+            const o = &self.opts;
+            self.content.which = if (self.value and o.icon_on != .none) o.icon_on else o.icon;
+            const text = if (o.icon_only and self.content.which != .none) "" else self.core.label;
+            face.setText(txn, self.content.text, text);
+            if (text.len == 0 and self.core.label.len > 0) siv.setTooltip(txn, self.core.node, self.core.label);
+            self.core.min_w = labelWidth(text, self.content.which);
             var flags = self.core.flags();
-            flags.select = self.value;
+            flags.select = self.value and o.emboss;
             const colors = draw.widgetState(t.toggle, flags);
-            face.style(txn, &self.core, self.face, buttonLook(colors, true, flags, self.content.padding(self.core.label.len)));
-            self.content.apply(txn, self.face.base, self.core.label, colors.text);
+            face.style(txn, &self.core, self.face, buttonLook(colors, o.emboss, flags, self.content.padding(text.len)));
+            var text_color = if (o.emboss) colors.text else t.text;
+            // Off, not hovered and without an icon of its own for off, the
+            // icon is drawn at three quarters (`widget_draw_icon`).
+            if (!self.value and !flags.hover and o.icon_on == .none) text_color = text_color.opacity(0.75);
+            if (self.core.disabled and !o.emboss) text_color = text_color.opacity(0.5);
+            self.content.apply(txn, self.face.base, text, text_color);
             return;
         }
-        self.core.min_w = theme.unit + state.textWidth(self.core.label) + theme.pad;
+        const text = if (self.opts.icon_only) "" else self.core.label;
+        face.setText(txn, self.content.text, text);
+        if (text.len == 0 and self.core.label.len > 0) siv.setTooltip(txn, self.core.node, self.core.label);
+        self.core.min_w = theme.unit + (if (text.len > 0) state.textWidth(text) + theme.pad else 0);
         face.style(txn, &self.core, self.face, .{ .colors = t.regular, .fill = false, .outline = false });
         const colors = self.checkColors();
         const side = self.squareSide();
@@ -386,7 +450,6 @@ const Toggle = struct {
     fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
         const self = widget.cast(Toggle, user_data);
         if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
-        face.setText(txn, self.content.text, self.core.label);
         self.apply(txn);
     }
 
@@ -394,7 +457,7 @@ const Toggle = struct {
     fn setIcon(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
         const self = widget.cast(Toggle, user_data);
         if (self.checkbox) return siv.txnFail(txn, .error_unsupported);
-        self.content.which = icons.fromName(widget.argText(ptr, len)) orelse return siv.txnFail(txn, .error_invalid_argument);
+        self.opts.icon = icons.fromName(widget.argText(ptr, len)) orelse return siv.txnFail(txn, .error_invalid_argument);
         self.apply(txn);
     }
 
@@ -453,11 +516,109 @@ pub fn checkbox(txn: siv.Txn, parent: siv.Node, opts: ToggleOptions) siv.Node {
 }
 
 // ---------------------------------------------------------------------------
+// Decorator
+
+pub const DecoratorOptions = struct {
+    /// The accessible name, such as the property's.
+    label: []const u8 = "Animate Property",
+    /// Keyed: drawn as a keyframe diamond instead of a dot.
+    value: bool = false,
+    disabled: bool = false,
+};
+
+/// Blender's property decorator: a dot after a value that becomes a
+/// keyframe diamond when clicked (BUI's `decorator_draw`).
+const Decorator = struct {
+    core: Core = .{},
+    face: Face = .{},
+    value: bool = false,
+    icon: siv.Node = .null,
+
+    pub fn apply(self: *Decorator, txn: siv.Txn) void {
+        widget.semantics(txn, &self.core, .toggle_button, .{ .pressed = if (self.value) .on else .off, .flags = .{ .focusable = true } });
+        face.style(txn, &self.core, self.face, .{ .colors = state.theme.regular, .fill = false, .outline = false });
+        // The dot in the text colour, a little stronger under the pointer;
+        // the keyframe in full.
+        var color = state.theme.text;
+        if (!self.value) color = color.opacity(if (self.core.hover) 0.6 else 0.4);
+        if (self.core.disabled) color = color.opacity(0.5);
+        // Blender's icons are 100 units a pixel: the dot's 600 are six
+        // pixels, the diamond's 1300 thirteen; drawn filling 16 the dot
+        // would be a disc.
+        if (self.value) {
+            face.setIconSized(txn, self.icon, .decorate_keyframe, color, 13);
+        } else {
+            face.setIconSized(txn, self.icon, .decorate, color, 6);
+        }
+    }
+
+    fn onActivate(user_data: ?*anyopaque, node: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+        const self = widget.cast(Decorator, user_data);
+        if (self.core.disabled) return .pass;
+        const txn = siv.txnBegin(e.window) catch return .pass;
+        self.value = !self.value;
+        self.apply(txn);
+        siv.txnCommit(txn) catch return .pass;
+        widget.emitChange(node, if (self.value) 1 else 0, @intFromBool(self.value));
+        return .handled;
+    }
+
+    fn setValue(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, value: f64) callconv(.c) void {
+        const self = widget.cast(Decorator, user_data);
+        self.value = value != 0;
+        self.apply(txn);
+    }
+
+    fn getValue(user_data: ?*anyopaque, _: siv.Node) callconv(.c) f64 {
+        return if (widget.cast(Decorator, user_data).value) 1 else 0;
+    }
+
+    fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(Decorator, user_data);
+        if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
+        self.apply(txn);
+    }
+
+    fn setDisabled(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, value: bool) callconv(.c) void {
+        const self = widget.cast(Decorator, user_data);
+        self.core.disabled = value;
+        self.apply(txn);
+    }
+};
+
+/// A property decorator, a unit square that takes its own width in a row.
+/// Reports `change` with 1 when keyed, 0 when not.
+pub fn decorator(txn: siv.Txn, parent: siv.Node, opts: DecoratorOptions) siv.Node {
+    const self = face.leaf(Decorator, txn, parent, opts.label, theme.unit, .{
+        .flex = .{ .axis = .row, .justify = .center, .align_items = .center },
+    }) orelse return .null;
+    self.value = opts.value;
+    self.core.disabled = opts.disabled;
+    self.core.emboss = false;
+    self.core.weight = 0;
+    self.icon = face.icon(txn, self.face.base);
+    siv.onDefault(txn, self.core.node, .activate, Decorator.onActivate, null, self);
+    siv.setWidget(txn, self.core.node, .{
+        .user_data = self,
+        .set_label = Decorator.setLabel,
+        .set_disabled = Decorator.setDisabled,
+        .set_value = Decorator.setValue,
+        .get_value = Decorator.getValue,
+    });
+    self.apply(txn);
+    return self.core.node;
+}
+
+// ---------------------------------------------------------------------------
 // Radio row (Blender's expanded enum)
 
 pub const EnumOptions = struct {
     /// The options shown.  Borrowed for the build only.
     options: []const []const u8,
+    /// An icon for each option.  Borrowed for the build only.
+    icons: []const icons.Icon = &.{},
+    /// Show only the icons; the options' names are their accessible names.
+    icon_only: bool = false,
     selected: u32 = 0,
     disabled: bool = false,
     axis: siv.Axis = .row,
@@ -468,6 +629,7 @@ pub const EnumOptions = struct {
 const EnumRow = struct {
     core: Core = .{},
     layout_axis: siv.Axis = .row,
+    icon_only: bool = false,
     selected: u32 = 0,
     count: u32 = 0,
     disabled: bool = false,
@@ -567,7 +729,7 @@ const RadioItem = struct {
     index: u32 = 0,
     /// Disabled on its own, through `siv.widgetSetDisabled` on the item.
     off: bool = false,
-    text: siv.Node = .null,
+    content: Content = .{},
 
     fn group(node: siv.Node) ?*EnumRow {
         return widget.get(EnumRow, siv.nodeGetRelated(node, .parent));
@@ -576,7 +738,8 @@ const RadioItem = struct {
     pub fn apply(self: *RadioItem, txn: siv.Txn) void {
         const g = group(self.core.node) orelse return;
         self.core.disabled = g.disabled or self.off;
-        self.core.min_w = labelWidth(self.core.label, .none);
+        const text = if (g.icon_only and self.content.which != .none) "" else self.core.label;
+        self.core.min_w = labelWidth(text, self.content.which);
         const on = g.selected == self.index;
         widget.semantics(txn, &self.core, .radio, .{
             .checked = if (on) .on else .off,
@@ -587,14 +750,20 @@ const RadioItem = struct {
         var flags = self.core.flags();
         flags.select = on;
         const colors = draw.widgetState(state.theme.radio, flags);
-        face.style(txn, &self.core, self.face, .{ .colors = colors, .padding = .{ .start = theme.pad, .end = theme.pad } });
-        face.setTextColor(txn, self.text, colors.text, .center);
+        face.style(txn, &self.core, self.face, .{ .colors = colors, .padding = self.content.padding(text.len) });
+        face.setText(txn, self.content.text, text);
+        self.content.apply(txn, self.face.base, text, colors.text);
     }
 
     fn setLabel(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
         const self = widget.cast(RadioItem, user_data);
         if (!widget.setLabel(txn, &self.core, widget.argText(ptr, len))) return;
-        face.setText(txn, self.text, self.core.label);
+        self.apply(txn);
+    }
+
+    fn setIcon(user_data: ?*anyopaque, txn: siv.Txn, _: siv.Node, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+        const self = widget.cast(RadioItem, user_data);
+        self.content.which = icons.fromName(widget.argText(ptr, len)) orelse return siv.txnFail(txn, .error_invalid_argument);
         self.apply(txn);
     }
 
@@ -635,6 +804,7 @@ pub fn enumRow(txn: siv.Txn, parent: siv.Node, opts: EnumOptions) siv.Node {
     self.selected = opts.selected;
     self.count = @intCast(opts.options.len);
     self.disabled = opts.disabled;
+    self.icon_only = opts.icon_only;
     siv.onDefault(txn, root, .key, EnumRow.onKey, null, self);
     siv.setWidget(txn, root, .{
         .user_data = self,
@@ -648,10 +818,12 @@ pub fn enumRow(txn: siv.Txn, parent: siv.Node, opts: EnumOptions) siv.Node {
     for (opts.options, 0..) |text, i| {
         const item = face.leaf(RadioItem, txn, root, text, 0, .{ .interactive = false }) orelse return .null;
         item.index = @intCast(i);
-        item.text = face.textGrow(txn, item.face.base, text);
+        // Blender's vertical enums align left (`enum_draw`).
+        const icon: icons.Icon = if (i < opts.icons.len) opts.icons[i] else .none;
+        item.content = .build(txn, item.face.base, text, icon, if (opts.axis == .column) .left else .center);
         siv.onDefault(txn, item.core.node, .pointer, RadioItem.onPointer, null, item);
         siv.onDefault(txn, item.core.node, .activate, RadioItem.onActivate, null, item);
-        siv.setWidget(txn, item.core.node, .{ .user_data = item, .set_label = RadioItem.setLabel, .set_disabled = RadioItem.setDisabled });
+        siv.setWidget(txn, item.core.node, .{ .user_data = item, .set_label = RadioItem.setLabel, .set_icon = RadioItem.setIcon, .set_disabled = RadioItem.setDisabled });
     }
     self.apply(txn);
     return root;

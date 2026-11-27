@@ -152,3 +152,79 @@ test "list: a row whose label and detail are too long fails the transaction" {
     _ = bevel.listItem(txn, siv.widgetGetPart(list, .content, 0), .{ .label = &long, .detail = &long });
     try std.testing.expectError(error.InvalidArgument, siv.txnCommit(txn));
 }
+
+test "panel: a checkbox in the header turns without closing the panel" {
+    var t = try h.Harness.init();
+    defer t.deinit();
+    const txn = try siv.txnBegin(t.window);
+    const p = bevel.panel(txn, t.page, .{ .label = "Motion Blur" });
+    const on = bevel.checkbox(txn, siv.widgetGetPart(p, .start, 0), .{ .label = "Use Motion Blur" });
+    _ = bevel.number(txn, siv.widgetGetPart(p, .content, 0), .{ .label = "Steps" });
+    try siv.txnCommit(txn);
+    try t.settle();
+
+    try t.click(.checkbox, "Use Motion Blur");
+    try std.testing.expectEqual(1, try siv.widgetGetValue(on));
+    try std.testing.expectEqual(1, try siv.widgetGetValue(p));
+    _ = try t.find(.spin_button, "Steps");
+}
+
+test "tabs: with pages, only the selected tab's page shows" {
+    var t = try h.Harness.init();
+    defer t.deinit();
+    const txn = try siv.txnBegin(t.window);
+    const tabs = bevel.tabRow(txn, t.page, .{ .labels = &.{ "Resolution", "Text" }, .pages = true });
+    _ = bevel.button(txn, siv.widgetGetPart(tabs, .panel, 0), .{ .label = "Scale" });
+    _ = bevel.button(txn, siv.widgetGetPart(tabs, .panel, 1), .{ .label = "Hinting" });
+    try siv.txnCommit(txn);
+    try t.settle();
+    _ = try t.find(.button, "Scale");
+    try std.testing.expectError(error.NodeNotFound, t.find(.button, "Hinting"));
+    try t.click(.tab, "Text");
+    _ = try t.find(.button, "Hinting");
+    try std.testing.expectError(error.NodeNotFound, t.find(.button, "Scale"));
+}
+
+test "grid view: a click chooses a tile and reports it; tiles wrap into rows" {
+    var t = try h.Harness.init();
+    defer t.deinit();
+    var rec: h.Recorder = .{};
+    const txn = try siv.txnBegin(t.window);
+    const g = bevel.gridView(txn, t.page, .{ .tile = 3.6, .tiles = &.{
+        .{ .label = "Metal", .color = .{ 0.7, 0.72, 0.75, 1 } },
+        .{ .label = "Gold", .color = .{ 0.95, 0.75, 0.3, 1 } },
+        .{ .label = "Glass", .color = .{ 0.6, 0.85, 0.95, 1 } },
+        .{ .label = "Rubber", .color = .{ 0.15, 0.15, 0.15, 1 } },
+        .{ .label = "World", .icon = .world },
+    } });
+    siv.on(txn, g, .change, h.Recorder.handler, null, &rec);
+    try siv.txnCommit(txn);
+    try t.settle();
+    try t.click(.list_item, "Glass");
+    try std.testing.expectEqual(1, rec.count);
+    try std.testing.expectEqual(2, try siv.widgetGetValue(g));
+    try std.testing.expectEqual(.on, (try t.find(.list_item, "Glass")).selected);
+    // 300 pixels hold three 72-pixel tiles a row: the fourth starts the next.
+    try std.testing.expect((try t.find(.list_item, "Rubber")).bounds.y > (try t.find(.list_item, "Metal")).bounds.y);
+}
+
+test "tree: a toggle column flips and reports the column and the row" {
+    var t = try h.Harness.init();
+    defer t.deinit();
+    var rec: h.Recorder = .{};
+    const txn = try siv.txnBegin(t.window);
+    const list = bevel.listBox(txn, t.page, .{ .label = "Outliner", .columns = &.{ bevel.ToggleColumn.hide, bevel.ToggleColumn.render } });
+    const cube = bevel.listItem(txn, siv.widgetGetPart(list, .content, 0), .{ .label = "Cube", .id = 1, .toggles = 0b10 });
+    siv.on(txn, list, .change, h.Recorder.handler, null, &rec);
+    try siv.txnCommit(txn);
+    try t.settle();
+    _ = cube;
+    const hide = try t.find(.toggle_button, "Hide");
+    try std.testing.expectEqual(.off, hide.pressed);
+    try std.testing.expectEqual(.on, (try t.find(.toggle_button, "Disable in Renders")).pressed);
+    try t.click(.toggle_button, "Hide");
+    try std.testing.expectEqual(1, rec.count);
+    try std.testing.expectEqual(0, rec.index);
+    try std.testing.expectEqual(1, rec.value);
+    try std.testing.expectEqual(.on, (try t.find(.toggle_button, "Hide")).pressed);
+}

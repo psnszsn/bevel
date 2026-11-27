@@ -22,6 +22,9 @@ const Face = face.Face;
 const Rect = draw.Rect;
 const Ctx = draw.Ctx;
 
+/// Space between widgets in a column, as `bevel.column` leaves.
+const spacing: f32 = 1;
+
 fn panelRadius() f32 {
     return state.theme.panel_roundness * 0.5 * theme.unit;
 }
@@ -51,6 +54,8 @@ const PanelState = struct {
     body_stack: siv.Node = .null,
     body: siv.Node = .null,
     chevron: siv.Node = .null,
+    /// Widgets the application puts in the header, after the chevron.
+    header: siv.Node = .null,
     icon: siv.Node = .null,
     text: siv.Node = .null,
     grip: siv.Node = .null,
@@ -146,10 +151,16 @@ const PanelState = struct {
         self.apply(txn);
     }
 
-    /// `.content`: the column to add the panel's widgets to.
+    /// `.content`: the column to add the panel's widgets to.  `.start`: a
+    /// row in the header, after the chevron, for widgets such as the
+    /// checkbox that turns a feature on (Blender's `draw_header`).
     fn getPart(user_data: ?*anyopaque, _: siv.Node, part: siv.WidgetPart, _: u32) callconv(.c) siv.Node {
         const self = widget.cast(PanelState, user_data);
-        return if (part == .content) self.body else .null;
+        return switch (part) {
+            .content => self.body,
+            .start => self.header,
+            else => .null,
+        };
     }
 };
 
@@ -173,7 +184,14 @@ pub fn panel(txn: siv.Txn, parent: siv.Node, opts: PanelOptions) siv.Node {
     self.core.height = header_h;
     self.core.emboss = false;
     const base = self.face.base;
-    self.chevron = face.glyph(txn, base, theme.icon_size, header_h, PanelState.drawChevron, self);
+    // The chevron and the header's widgets in one item, so that no widgets
+    // leave no gap.
+    const lead = siv.flex(txn, base, .{ .axis = .row, .align_items = .center });
+    siv.setDefaultLayout(txn, lead, .{ .flags = .{ .no_shrink = true } });
+    siv.setSemantics(txn, lead, .{ .role = .none });
+    self.chevron = face.glyph(txn, lead, theme.icon_size, header_h, PanelState.drawChevron, self);
+    // Widgets 0.4 units apart (`panel_header_widgets_w`).
+    self.header = siv.flex(txn, lead, .{ .axis = .row, .align_items = .center, .gap = 0.4 * theme.unit });
     self.icon = face.icon(txn, base);
     self.text = face.textGrow(txn, base, title);
     if (!opts.sub) self.grip = face.icon(txn, base);
@@ -240,12 +258,24 @@ pub const TabsOptions = struct {
     /// The accessible name of the row.
     label: []const u8 = "",
     disabled: bool = false,
+    /// A page under the strip for each tab, shown while its tab is
+    /// (`siv.widgetGetPart(tabs, .panel, index)`).
+    pages: bool = false,
 };
 
 const Tabs = struct {
     core: Core = .{},
     selected: u32 = 0,
     count: u32 = 0,
+    /// The pages' columns, if the row has pages.
+    pages: siv.Node = .null,
+
+    fn pageAt(self: *const Tabs, index: u32) siv.Node {
+        var n = siv.nodeGetRelated(self.pages, .first_child);
+        var i: u32 = 0;
+        while (n != .null and i < index) : (i += 1) n = siv.nodeGetRelated(n, .next);
+        return n;
+    }
 
     fn backLook() siv.VisualDesc.Options {
         return .{ .background = state.theme.tabs_bg.toSiv() };
@@ -264,6 +294,12 @@ const Tabs = struct {
         while (n != .null) : (n = siv.nodeGetRelated(n, .next)) {
             if (widget.get(Tab, n)) |tab| tab.apply(txn);
         }
+        var page = siv.nodeGetRelated(self.pages, .first_child);
+        var i: u32 = 0;
+        while (page != .null) : ({
+            page = siv.nodeGetRelated(page, .next);
+            i += 1;
+        }) siv.setHidden(txn, page, i != self.selected);
     }
 
     fn choose(self: *Tabs, window: siv.Window, index: u32, focus: bool) void {
@@ -316,10 +352,15 @@ const Tabs = struct {
     }
 
     /// `.tab`: the tab at `index`, to relabel it (`siv.widgetSetLabel`).
+    /// `.panel`: its page, with `pages`.
     fn getPart(user_data: ?*anyopaque, _: siv.Node, part: siv.WidgetPart, index: u32) callconv(.c) siv.Node {
         const self = widget.cast(Tabs, user_data);
-        if (part != .tab or index >= self.count) return .null;
-        return self.itemAt(index);
+        if (index >= self.count) return .null;
+        return switch (part) {
+            .tab => self.itemAt(index),
+            .panel => self.pageAt(index),
+            else => .null,
+        };
     }
 };
 
@@ -369,18 +410,21 @@ pub fn tabRow(txn: siv.Txn, parent: siv.Node, opts: TabsOptions) siv.Node {
         siv.txnFail(txn, .error_invalid_argument);
         return .null;
     }
-    const outer = siv.stack(txn, parent, .{ .align_x = .stretch, .align_y = .stretch });
+    // With pages, the strip and the pages in a column.
+    const root = if (opts.pages) siv.flex(txn, parent, .{ .axis = .column, .gap = spacing, .align_items = .stretch }) else .null;
+    const outer = siv.stack(txn, if (opts.pages) root else parent, .{ .align_x = .stretch, .align_y = .stretch });
     widget.rigid(txn, outer);
+    if (opts.pages) widget.rigid(txn, root);
     _ = face.backdrop(txn, outer, .{}, Tabs.backLook);
     const row = siv.flex(txn, outer, .{ .axis = .row, .gap = 1, .align_items = .end });
     siv.setLayout(txn, row, .{ .padding = .{ .start = 4, .end = 4, .top = 3 } });
     const self = widget.create(Tabs, txn, row, opts.label) orelse return .null;
-    self.core.root = outer;
+    self.core.root = if (opts.pages) root else outer;
     self.selected = opts.selected;
     self.count = @intCast(labels.len);
     self.core.disabled = opts.disabled;
     siv.onDefault(txn, row, .key, Tabs.onKey, null, self);
-    siv.setWidget(txn, outer, .{
+    siv.setWidget(txn, self.core.root, .{
         .user_data = self,
         .set_label = Tabs.setLabel,
         .set_disabled = Tabs.setDisabled,
@@ -397,8 +441,19 @@ pub fn tabRow(txn: siv.Txn, parent: siv.Node, opts: TabsOptions) siv.Node {
         siv.onDefault(txn, tab.core.node, .pointer, Tab.onPointer, null, tab);
         siv.setWidget(txn, tab.core.node, .{ .user_data = tab, .set_label = Tab.setLabel });
     }
+    if (opts.pages) {
+        self.pages = siv.box(txn, root);
+        widget.rigid(txn, self.pages);
+        siv.setSemantics(txn, self.pages, .{ .role = .none });
+        for (labels) |text| {
+            const page = siv.flex(txn, self.pages, .{ .axis = .column, .gap = spacing, .align_items = .stretch });
+            const l = widget.create(widget.Layout, txn, page, "") orelse return .null;
+            l.axis = .column;
+            siv.setSemantics(txn, page, .{ .role = .tab_panel, .label = text });
+        }
+    }
     self.apply(txn);
-    return outer;
+    return self.core.root;
 }
 
 // ---------------------------------------------------------------------------
@@ -411,6 +466,23 @@ pub const ListOptions = struct {
     label: []const u8 = "",
     /// The id of the item selected at first.
     selected: ?u32 = null,
+    /// Toggles at the end of every row, as the outliner's hide, select and
+    /// render columns.  Borrowed: must outlive the list.
+    columns: []const ToggleColumn = &.{},
+};
+
+/// A column of toggles at the end of a list's rows: each row's toggle shows
+/// `off` or `on`.  A click flips it and the list reports `change` with the
+/// column as the index, 1 or 0 as the value, and the row as the target.
+pub const ToggleColumn = struct {
+    label: []const u8,
+    off: icons.Icon,
+    on: icons.Icon,
+
+    /// The outliner's columns.
+    pub const hide: ToggleColumn = .{ .label = "Hide", .off = .hide_off, .on = .hide_on };
+    pub const select: ToggleColumn = .{ .label = "Disable Selection", .off = .restrict_select_off, .on = .restrict_select_on };
+    pub const render: ToggleColumn = .{ .label = "Disable in Renders", .off = .restrict_render_off, .on = .restrict_render_on };
 };
 
 const ListState = struct {
@@ -418,6 +490,7 @@ const ListState = struct {
     root: siv.Node = .null,
     selected: ?u32 = null,
     selected_node: siv.Node = .null,
+    columns: []const ToggleColumn = &.{},
 
     /// The list a row belongs to: the nearest ancestor that is one.
     fn of(node: siv.Node) ?*ListState {
@@ -538,6 +611,7 @@ pub fn listBox(txn: siv.Txn, parent: siv.Node, opts: ListOptions) siv.Node {
     const self = widget.create(ListState, txn, content, opts.label) orelse return .null;
     self.root = outer;
     self.selected = opts.selected;
+    self.columns = opts.columns[0..@min(opts.columns.len, ListItem.max_columns)];
     siv.setSemantics(txn, content, .{ .role = .list, .label = opts.label });
     siv.onDefault(txn, content, .key, ListState.onKey, null, self);
     siv.setWidget(txn, outer, .{ .user_data = self, .set_label = ListState.setLabel, .get_part = ListState.getPart });
@@ -554,6 +628,8 @@ pub const ItemOptions = struct {
     expanded: bool = true,
     /// Shown dimmed at the right, such as a file's size.
     detail: []const u8 = "",
+    /// The list's toggle columns that start on, a bit each.
+    toggles: u8 = 0,
 };
 
 const ListItem = struct {
@@ -571,8 +647,21 @@ const ListItem = struct {
     icon_node: siv.Node = .null,
     text: siv.Node = .null,
     detail_node: siv.Node = .null,
+    toggles: u8 = 0,
+    toggle_nodes: [max_columns]siv.Node = @splat(.null),
+    columns: []const ToggleColumn = &.{},
 
     const arrow_w: f32 = theme.unit * 0.8;
+    const max_columns = 4;
+
+    /// The toggle column under `x` in the row, if any: the last columns of
+    /// the row, a unit each, before half a pad.
+    fn columnAt(self: *const ListItem, x: f32, w: f32) ?u32 {
+        const n: f32 = @floatFromInt(self.columns.len);
+        const x0 = w - 0.5 * theme.pad - n * theme.unit;
+        if (x < x0 or x >= w - 0.5 * theme.pad) return null;
+        return @intFromFloat(@floor((x - x0) / theme.unit));
+    }
 
     fn indent(self: *const ListItem) f32 {
         return @as(f32, @floatFromInt(self.depth)) * theme.unit;
@@ -613,6 +702,14 @@ const ListItem = struct {
         siv.setDefaultLayout(txn, self.text, .{ .grow = 1, .shrink = 1, .padding = .{ .start = if (self.icon == .none) 0.5 * theme.pad else 0 } });
         face.setTextColor(txn, self.text, c.text, .left);
         face.setTextColor(txn, self.detail_node, c.text.opacity(0.6), .right);
+        for (self.columns, 0..) |col, k| {
+            // On (hidden, restricted) dimmer than off (`tree_draw_row`).
+            const on = (self.toggles >> @intCast(k)) & 1 != 0;
+            const color = state.theme.text.opacity(if (on) 115.0 / 255.0 else 217.0 / 255.0);
+            face.setIcon(txn, self.toggle_nodes[k], if (on) col.on else col.off, color);
+            siv.setHidden(txn, self.toggle_nodes[k], false);
+            siv.setSemantics(txn, self.toggle_nodes[k], .{ .role = .toggle_button, .label = col.label, .pressed = if (on) .on else .off });
+        }
         if (self.arrow != .null) siv.invalidate(txn, self.arrow);
     }
 
@@ -667,6 +764,15 @@ const ListItem = struct {
             return .handled;
         }
         const list = ListState.of(node) orelse return .pass;
+        const rect = siv.nodeGetRect(node) catch return .pass;
+        if (self.columnAt(e.x, rect.width)) |k| {
+            const bit = @as(u8, 1) << @intCast(k);
+            self.toggles ^= bit;
+            self.core.redraw(e.window);
+            const on = self.toggles & bit != 0;
+            _ = siv.nodeEmit(list.root, .{ .type = .change, .index = k, .value = if (on) 1 else 0, .target = node }) catch {};
+            return .handled;
+        }
         list.select(e.window, self);
         if (e.clicks == 2) list.activate(self);
         return .pass;
@@ -703,6 +809,14 @@ const ListItem = struct {
         if (self.detail.len > 0) {
             self.detail_node = face.text(txn, base, self.detail);
             siv.setDefaultLayout(txn, self.detail_node, .{ .padding = .{ .start = theme.pad }, .flags = .{ .no_shrink = true } });
+        }
+        if (ListState.of(self.core.node)) |list| {
+            self.columns = list.columns;
+            self.toggles = opts.toggles;
+            for (self.toggle_nodes[0..list.columns.len]) |*t| {
+                t.* = face.icon(txn, base);
+                siv.setDefaultLayout(txn, t.*, .{ .padding = .{ .start = side, .end = side } });
+            }
         }
         siv.onDefault(txn, self.core.node, .pointer, onPointer, null, self);
         siv.setWidget(txn, self.core.node, .{

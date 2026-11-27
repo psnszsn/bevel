@@ -58,6 +58,7 @@ pub fn leaf(comptime T: type, txn: siv.Txn, parent: siv.Node, label: []const u8,
     const self = widget.create(T, txn, root, label) orelse return null;
     const marker = widget.create(widget.Restyle, txn, root, "") orelse return null;
     marker.apply = Hooks(T).restyle;
+    marker.target = &self.core;
     self.core.min_w = min_w;
     self.face.base = if (opts.stack) siv.stack(txn, root, .{ .align_x = .stretch, .align_y = .stretch }) else siv.flex(txn, root, opts.flex);
     if (self.face.base == .null) return null;
@@ -222,11 +223,16 @@ pub fn icon(txn: siv.Txn, parent: siv.Node) siv.Node {
 /// Shows `which` in `color` (tinted by its kind, as Blender does), or
 /// nothing for `.none`.
 pub fn setIcon(txn: siv.Txn, node: siv.Node, which: icons.Icon, color: Color) void {
+    setIconSized(txn, node, which, color, theme.icon_size);
+}
+
+/// As `setIcon`, `size` logical pixels square.
+pub fn setIconSized(txn: siv.Txn, node: siv.Node, which: icons.Icon, color: Color, size: f32) void {
     if (node == .null) return;
     var buf: [96]u8 = undefined;
     siv.setImageView(txn, node, .{
         .icon = if (which == .none) "" else icons.themeName(which, &buf),
-        .icon_size = theme.icon_size,
+        .icon_size = size,
         .color = icons.tint(which, color).toSiv(),
     });
     siv.setHidden(txn, node, which == .none);

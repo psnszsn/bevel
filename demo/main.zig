@@ -1,4 +1,6 @@
-//! bevel demo: every widget, one page per category.
+//! bevel demo: BUI's component demo (examples/components_demo.py), every
+//! component laid out like Blender's properties editor.  Q opens a pie
+//! menu.
 //!
 //!   bevel-demo                      run the app
 //!   bevel-demo --screenshot <dir>   write a PNG per page and theme, and exit
@@ -14,18 +16,36 @@ const pages = @import("pages.zig");
 
 const Demo = pages.Demo;
 
-fn onTheme(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
-    const demo: *Demo = @ptrCast(@alignCast(user_data));
-    pages.setTheme(demo, e.index == 1);
-    return .handled;
-}
-
 fn onPage(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
     const demo: *Demo = @ptrCast(@alignCast(user_data));
     const txn = siv.txnBegin(e.window) catch return .handled;
     pages.show(demo, txn, e.index);
     siv.txnCommit(txn) catch {};
     return .handled;
+}
+
+/// Remembers where the pointer is, for the pie menu.
+fn onPointer(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+    const demo: *Demo = @ptrCast(@alignCast(user_data));
+    if (e.phase == .move or e.phase == .enter) demo.pointer = .{ e.x, e.y };
+    return .pass;
+}
+
+/// Q opens the mode pie at the pointer; Ctrl+O and Ctrl+Q are the File
+/// menu's.
+fn onKey(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
+    const demo: *Demo = @ptrCast(@alignCast(user_data));
+    if (!e.flags.pressed) return .pass;
+    const key = @backingInt(if (e.shortcut_key != .none) e.shortcut_key else e.keysym);
+    if (key == 'q' and !e.modifiers.ctrl) {
+        bevel.openPie(e.window, &pages.pie_items, "Mode", demo.pointer[0], demo.pointer[1], demo.pie_owner);
+        return .handled;
+    }
+    if (e.modifiers.ctrl and (key == 'o' or key == 'q')) {
+        pages.run(demo, if (key == 'o') .open else .quit);
+        return .handled;
+    }
+    return .pass;
 }
 
 var side_tabs: siv.Node = .null;
@@ -35,32 +55,39 @@ fn build(demo: *Demo) !void {
     errdefer siv.txnAbort(txn);
     const root = siv.windowGetRoot(demo.window);
     siv.setVisual(txn, root, .{ .background_token = .window_bg });
+    // On the root: keys reach it when no widget has the focus.
+    siv.on(txn, root, .pointer, onPointer, null, demo);
+    siv.on(txn, root, .key, onKey, null, demo);
     const outer = siv.flex(txn, root, .{ .axis = .column, .align_items = .stretch });
 
     // The menu bar, with the theme switch at its end.
     const header = bevel.areaHeader(txn, outer);
     const bar = bevel.menuBar(txn, header);
-    siv.on(txn, bevel.menuButton(txn, bar, .{ .label = "File", .items = &pages.file_menu }), .select, pages.onCommand, null, demo);
-    siv.on(txn, bevel.menuButton(txn, bar, .{ .label = "View", .items = &pages.view_menu }), .select, pages.onCommand, null, demo);
+    inline for (.{ .{ "File", &pages.file_menu }, .{ "Edit", &pages.edit_menu } }) |m| {
+        siv.on(txn, bevel.menuButton(txn, bar, .{ .label = m[0], .items = m[1] }), .select, pages.onCommand, null, demo);
+    }
     const spacer = siv.box(txn, header);
     siv.setLayout(txn, spacer, .{ .grow = 1 });
-    const theme_row = bevel.enumRow(txn, header, .{ .options = &.{ "Dark", "Light" }, .label = "Theme" });
-    siv.setLayout(txn, theme_row, .{ .width = .{ .unit = .px, .value = 120 } });
-    siv.on(txn, theme_row, .change, onTheme, null, demo);
-    demo.theme_switch = theme_row;
+    demo.theme_switch = bevel.enumRow(txn, header, .{ .options = &.{ "Dark", "Light" }, .label = "Theme" });
+    siv.setLayout(txn, demo.theme_switch, .{ .width = .{ .unit = .px, .value = 120 } });
+    siv.on(txn, demo.theme_switch, .change, pages.onTheme, null, demo);
 
     // Side tabs choose the page beside them.
     const middle = siv.flex(txn, outer, .{ .axis = .row, .align_items = .stretch });
     siv.setLayout(txn, middle, .{ .grow = 1, .basis = .{ .unit = .px, .value = 0 } });
     side_tabs = bevel.sideTabs(txn, middle, .{ .items = &pages.tabs, .selected = 0 });
+    demo.side_tabs = side_tabs;
     siv.on(txn, side_tabs, .change, onPage, null, demo);
     const stack = siv.stack(txn, middle, .{ .align_x = .stretch, .align_y = .stretch });
     siv.setLayout(txn, stack, .{ .grow = 1, .basis = .{ .unit = .px, .value = 0 } });
     pages.build(demo, txn, stack);
 
-    const status_bar = bevel.areaHeader(txn, outer);
-    demo.status = siv.text(txn, status_bar, "Ready");
-    siv.setTextStyle(txn, demo.status, .{ .family = bevel.metrics.font_family, .font_size = bevel.metrics.font_size, .color_token = .muted_fg });
+    // The status line under the pages.
+    const bottom = bevel.column(txn, outer, .{});
+    siv.setLayout(txn, bottom, .{ .padding = .{ .start = 8, .end = 8, .top = 8, .bottom = 8 } });
+    demo.status = bevel.label(txn, bottom, .{ .label = "Q: pie menu · click a dot to key a value", .icon = .info });
+    demo.pie_owner = demo.status;
+    siv.on(txn, demo.pie_owner, .select, pages.onPie, null, demo);
     try siv.txnCommit(txn);
 }
 
@@ -80,7 +107,7 @@ pub fn main(init: std.process.Init) !void {
     // Screenshots show the same folder on every machine.
     demo.files = try bevel.FileBrowser.init(init.gpa, init.io, if (shot_dir != null) build_options.icon_dir else demo.home);
     defer demo.files.deinit();
-    demo.window = try siv.windowCreate(app, .{ .title = "bevel: Blender-style widgets for siv", .width = 900, .height = 680, .min_width = 480, .min_height = 300 });
+    demo.window = try siv.windowCreate(app, .{ .title = "bevel: Blender components", .width = 520, .height = 900, .min_width = 400, .min_height = 300 });
     try build(&demo);
 
     if (shot_dir) |dir| return screenshots(init.io, init.gpa, &demo, dir);
@@ -124,81 +151,51 @@ fn screenshots(io: std.Io, gpa: std.mem.Allocator, demo: *Demo, dir_path: []cons
     try bevel.setTheme(demo.app, bevel.Theme.dark);
 
     // The theme switch at the end of the menu bar.
-    {
-        var found = false;
-        var node: siv.TestNode = .{};
-        try siv.testFind(demo.window, .{ .role = .radio, .name = "Light" }, &found, &node);
-        if (!found) return error.ThemeSwitchNotFound;
-        std.debug.print("Light at {d:.0},{d:.0} {d:.0}x{d:.0}\n", .{ node.bounds.x, node.bounds.y, node.bounds.width, node.bounds.height });
-        try siv.testClick(demo.window, node.bounds.x + node.bounds.width / 2, node.bounds.y + node.bounds.height / 2, .primary);
-        try capture(io, gpa, demo, demo.window, dir, "theme-switched.png");
-        try siv.testFind(demo.window, .{ .role = .radio, .name = "Dark" }, &found, &node);
-        try siv.testClick(demo.window, node.bounds.x + node.bounds.width / 2, node.bounds.y + node.bounds.height / 2, .primary);
-        _ = try siv.testSettle(demo.app, 5000);
-    }
+    try showPage(demo, .object);
+    try clickNode(demo, .radio, "Light");
+    try capture(io, gpa, demo, demo.window, dir, "theme-switched.png");
+    try clickNode(demo, .radio, "Dark");
 
-    // The File menu with its Export submenu open.
-    const txn = try siv.txnBegin(demo.window);
-    siv.widgetSetValue(txn, side_tabs, 0);
-    pages.show(demo, txn, 0);
-    try siv.txnCommit(txn);
-    _ = try siv.testSettle(demo.app, 5000);
-    try siv.testClick(demo.window, 24, 14, .primary);
-    _ = try siv.testSettle(demo.app, 5000);
+    // The File menu.
+    try showPage(demo, .object);
+    try clickNode(demo, .button, "File");
     const menu = siv.testGetPopup(demo.app);
     if (menu != .null) {
-        try siv.testPointerMove(menu, 40, 4 + 20 * 3 + 12 + 10);
-        _ = try siv.testSettle(demo.app, 5000);
         try capture(io, gpa, demo, menu, dir, "popup-menu.png");
-        const sub = siv.testGetPopup(demo.app);
-        if (sub != menu) try capture(io, gpa, demo, sub, dir, "popup-submenu.png");
-        try siv.testKey(sub, .escape, .{}, "");
         try siv.testKey(menu, .escape, .{}, "");
         _ = try siv.testSettle(demo.app, 5000);
     }
 
-    // View > Wireframe, then the View menu again: its tick has flipped.
-    for (0..2) |round| {
-        try siv.testClick(demo.window, 58, 14, .primary);
-        _ = try siv.testSettle(demo.app, 5000);
-        const view = siv.testGetPopup(demo.app);
-        if (view == .null) {
-            std.debug.print("the View menu did not open\n", .{});
-            break;
-        }
-        if (round == 1) {
-            try capture(io, gpa, demo, view, dir, "popup-view-after.png");
-            break;
-        }
-        try siv.testClick(view, 40, 4 + 20 * 2 + 10, .primary);
-        _ = try siv.testSettle(demo.app, 5000);
-        try capture(io, gpa, demo, demo.window, dir, "after-wireframe.png");
-    }
+    // The pie menu: Q in the middle of the page, the pointer moved right.
+    try showPage(demo, .object);
+    try siv.testPointerMove(demo.window, 260, 420);
+    _ = try siv.testSettle(demo.app, 5000);
+    try siv.testKey(demo.window, @fromBackingInt('q'), .{}, "q");
+    _ = try siv.testSettle(demo.app, 5000);
+    try siv.testPointerMove(demo.window, 330, 420);
+    _ = try siv.testSettle(demo.app, 5000);
+    try capture(io, gpa, demo, demo.window, dir, "pie.png");
+    try siv.testKey(demo.window, .escape, .{}, "");
+    _ = try siv.testSettle(demo.app, 5000);
+}
 
-    // The pie menu, the pointer moved towards its right item.
-    {
-        const open_menu = siv.testGetPopup(demo.app);
-        if (open_menu != .null) {
-            try siv.testKey(open_menu, .escape, .{}, "");
-            _ = try siv.testSettle(demo.app, 5000);
-        }
-        const t = try siv.txnBegin(demo.window);
-        const menus: u32 = @backingInt(pages.Page.menus);
-        siv.widgetSetValue(t, side_tabs, @floatFromInt(menus));
-        pages.show(demo, t, menus);
-        try siv.txnCommit(t);
-        _ = try siv.testSettle(demo.app, 5000);
-        var found = false;
-        var node: siv.TestNode = .{};
-        try siv.testFind(demo.window, .{ .role = .button, .name = "Open Pie Menu" }, &found, &node);
-        if (!found) return error.PieButtonNotFound;
-        const cx = node.bounds.x + node.bounds.width / 2;
-        try siv.testClick(demo.window, cx, node.bounds.y + node.bounds.height / 2, .primary);
-        _ = try siv.testSettle(demo.app, 5000);
-        try siv.testPointerMove(demo.window, cx + 60, node.bounds.y + 160);
-        _ = try siv.testSettle(demo.app, 5000);
-        try capture(io, gpa, demo, demo.window, dir, "pie.png");
-        try siv.testKey(demo.window, .escape, .{}, "");
-        _ = try siv.testSettle(demo.app, 5000);
+fn showPage(demo: *Demo, page: pages.Page) !void {
+    const txn = try siv.txnBegin(demo.window);
+    siv.widgetSetValue(txn, side_tabs, @floatFromInt(@backingInt(page)));
+    pages.show(demo, txn, @backingInt(page));
+    try siv.txnCommit(txn);
+    _ = try siv.testSettle(demo.app, 5000);
+}
+
+/// Clicks the middle of the node with this role and name.
+fn clickNode(demo: *Demo, role: siv.Role, name: []const u8) !void {
+    var found = false;
+    var node: siv.TestNode = .{};
+    try siv.testFind(demo.window, .{ .role = role, .name = name }, &found, &node);
+    if (!found) {
+        std.debug.print("no {s} named {s}\n", .{ @tagName(role), name });
+        return error.NodeNotFound;
     }
+    try siv.testClick(demo.window, node.bounds.x + node.bounds.width / 2, node.bounds.y + node.bounds.height / 2, .primary);
+    _ = try siv.testSettle(demo.app, 5000);
 }

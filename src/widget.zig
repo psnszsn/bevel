@@ -29,6 +29,8 @@ pub const Core = struct {
     disabled: bool = false,
     /// Draws an emboss line under the widget, which takes one more pixel.
     emboss: bool = true,
+    /// Its share of a row's width (`setWeight`); 0 is its own width.
+    weight: f32 = 1,
     label: []const u8 = "",
     /// A label set after the widget was built (`setLabel`).  It is kept
     /// here, in the widget's own state, so that a transaction that fails
@@ -132,7 +134,41 @@ pub const Layout = struct {
     axis: siv.Axis = .column,
     /// Children are drawn joined, sharing outlines (Blender's `align=True`).
     joined: bool = false,
+    /// A property split: the first child takes this share of the width,
+    /// the second the rest (Blender's `layout.split`).  0 is a plain row.
+    split: f32 = 0,
 };
+
+/// How a widget whose root is `root` sits in its parent: in a row it takes
+/// `weight` of the width shared out (0: its own width), in a split its
+/// side's share; elsewhere it keeps its size (`rigid`).
+pub fn share(root: siv.Node, weight: f32) siv.LayoutDesc.Options {
+    const keep: siv.LayoutDesc.Options = .{ .flags = .{ .no_shrink = true } };
+    const l = get(Layout, siv.nodeGetRelated(root, .parent)) orelse return keep;
+    if (l.axis != .row) return keep;
+    var w = weight;
+    if (l.split > 0) w = if (siv.nodeGetRelated(root, .previous) == .null) l.split else 1 - l.split;
+    if (w <= 0) return keep;
+    return .{ .grow = w, .basis = .{ .unit = .px, .value = 0 } };
+}
+
+/// Sets the share of a row's width a widget takes (BUI's `weight`): 1 by
+/// default, 2 twice as much, 0 only its own width (icon buttons beside a
+/// field).  A widget that is not one of bevel's fails the transaction.
+pub fn setWeight(txn: siv.Txn, node: siv.Node, weight: f32) void {
+    if (!(weight >= 0) or !std.math.isFinite(weight)) return siv.txnFail(txn, .error_invalid_argument);
+    if (get(Restyle, node)) |r| if (r.target) |core| {
+        core.weight = weight;
+        if (r.apply) |f| f(txn, node);
+        return;
+    };
+    if (get(Layout, node)) |l| {
+        l.core.weight = weight;
+        siv.setDefaultLayout(txn, node, share(node, weight));
+        return;
+    }
+    siv.txnFail(txn, .error_unsupported);
+}
 
 /// Where a widget sits in a joined row or column.
 pub const Placement = struct {
@@ -193,6 +229,8 @@ pub const LeafOptions = struct {
 pub const Restyle = struct {
     core: Core = .{},
     apply: ?*const fn (siv.Txn, siv.Node) void = null,
+    /// The widget's own state.
+    target: ?*Core = null,
 };
 
 /// Tells the widget `root` that a widget was added after it in a joined
@@ -206,15 +244,9 @@ pub fn joinedNeighbourAdded(txn: siv.Txn, root: siv.Node) void {
 /// widget is (`measure`), one pixel taller for the emboss line.
 pub fn nodeLayout(core: *const Core, p: Placement) siv.LayoutDesc.Options {
     const emboss: f32 = if (core.emboss and !p.joined_down) 1 else 0;
-    var l: siv.LayoutDesc.Options = .{
-        .height = .{ .unit = .px, .value = core.height + emboss },
-        .min_width = core.min_w,
-    };
-    const in_row = if (get(Layout, siv.nodeGetRelated(core.root, .parent))) |pl| pl.axis == .row else false;
-    if (in_row) {
-        l.grow = 1;
-        l.basis = .{ .unit = .px, .value = 0 };
-    } else l.flags.no_shrink = true;
+    var l = share(core.root, core.weight);
+    l.height = .{ .unit = .px, .value = core.height + emboss };
+    l.min_width = core.min_w;
     return l;
 }
 
@@ -250,22 +282,30 @@ pub fn leaf(
     const self = create(T, txn, node, label) orelse return null;
     self.core.min_w = min_w;
     siv.setCanvas(txn, node, .{ .user_data = self, .draw = drawFn, .measure = measure });
-    // In a row every widget takes an equal share of the width.
+    const marker = create(Restyle, txn, node, "") orelse return null;
+    marker.target = &self.core;
+    marker.apply = relayoutCanvas;
+    relayoutCanvas(txn, node);
     if (get(Layout, parent)) |l| {
-        if (l.axis == .row) {
-            siv.setDefaultLayout(txn, root, .{ .grow = 1, .basis = .{ .unit = .px, .value = 0 }, .min_width = min_w });
-        } else rigid(txn, root);
         // The widget before this one is no longer the last of its group.
         const prev = siv.nodeGetRelated(root, .previous);
         if (l.joined and prev != .null) joinedNeighbourAdded(txn, prev);
     }
-    if (get(Layout, parent) == null) rigid(txn, root);
     if (opts.interactive) {
         siv.onDefault(txn, node, .pointer, onPointer, null, &self.core);
         // A node needs an activate handler to be pressed.
         siv.onDefault(txn, node, .activate, noop, null, null);
     }
     return self;
+}
+
+/// A canvas widget's place in its parent, and its drawing again.
+fn relayoutCanvas(txn: siv.Txn, node: siv.Node) void {
+    const core = (get(Restyle, node) orelse return).target orelse return;
+    var l = share(node, core.weight);
+    l.min_width = core.min_w;
+    siv.setDefaultLayout(txn, node, l);
+    siv.invalidate(txn, node);
 }
 
 /// Keeps a node at its own size when its parent runs out of room: a widget

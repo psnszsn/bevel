@@ -38,6 +38,12 @@ pub fn theme() *const Theme {
 
 pub const column = basic.column;
 pub const row = basic.row;
+pub const split = basic.split;
+pub const grid = basic.grid;
+pub const GridOptions = basic.GridOptions;
+pub const SplitOptions = basic.SplitOptions;
+/// A widget's share of a row's width; 0 is its own width.
+pub const setWeight = widget.setWeight;
 pub const LayoutOptions = basic.LayoutOptions;
 pub const label = basic.label;
 pub const LabelOptions = basic.LabelOptions;
@@ -46,6 +52,8 @@ pub const ButtonOptions = basic.ButtonOptions;
 pub const toggle = basic.toggle;
 pub const checkbox = basic.checkbox;
 pub const ToggleOptions = basic.ToggleOptions;
+pub const decorator = basic.decorator;
+pub const DecoratorOptions = basic.DecoratorOptions;
 pub const enumRow = basic.enumRow;
 pub const EnumOptions = basic.EnumOptions;
 pub const enumNames = basic.enumNames;
@@ -88,6 +96,7 @@ pub const tabRow = panel_mod.tabRow;
 pub const TabsOptions = panel_mod.TabsOptions;
 pub const listBox = panel_mod.listBox;
 pub const ListOptions = panel_mod.ListOptions;
+pub const ToggleColumn = panel_mod.ToggleColumn;
 pub const listItem = panel_mod.listItem;
 pub const treeItem = panel_mod.treeItem;
 pub const ItemOptions = panel_mod.ItemOptions;
@@ -108,6 +117,7 @@ pub const colorRamp = curves.colorRamp;
 pub const RampOptions = curves.RampOptions;
 pub const Curve = curves.Curve;
 pub const curveMapping = curves.curveMapping;
+pub const setCurve = curves.setCurve;
 pub const CurveOptions = curves.CurveOptions;
 
 const extra = @import("extra.zig");
@@ -139,6 +149,20 @@ pub const FileBrowserOptions = files.FileBrowserOptions;
 pub const Bookmark = files.Bookmark;
 pub const formatSize = files.formatSize;
 pub const listClear = panel_mod.listClear;
+
+const gridview = @import("gridview.zig");
+pub const gridView = gridview.gridView;
+pub const GridViewOptions = gridview.GridViewOptions;
+pub const Tile = gridview.Tile;
+
+const templates = @import("templates.zig");
+pub const vectorField = templates.vectorField;
+pub const VectorOptions = templates.VectorOptions;
+pub const pathField = templates.pathField;
+pub const PathOptions = templates.PathOptions;
+pub const idSelector = templates.idSelector;
+pub const IdOptions = templates.IdOptions;
+pub const IdAction = templates.IdAction;
 
 pub const nodes = @import("nodes.zig");
 pub const nodeEditor = nodes.nodeEditor;

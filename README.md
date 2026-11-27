@@ -4,7 +4,7 @@ Blender's interface widgets (its look, metrics, themes and input rules) as
 a library for [siv](https://github.com/rockorager/siv), the retained-mode
 Wayland toolkit.
 
-![The demo's Basics page: buttons, toggles, checkboxes, enum rows, a progress bar and labels in Blender's Dark theme](docs/screenshot.png)
+![The demo's Object page in Blender's Dark theme: a data-block selector, Transform, Visibility and Viewport Display panels with vector fields, property rows with keyframe dots, icon toggles and checkboxes](docs/screenshot.png)
 
 Widgets are built from siv's own nodes: a widget's base is a node whose
 background, border, corner radii and shadow are Blender's fill, outline,
@@ -65,7 +65,11 @@ Widgets follow siv's conventions:
   as `"add"`) and `siv.widgetSetDisabled` change a widget after it is
   built. `siv.widgetGetPart` reaches inside one: a panel's, list's or tree
   row's `.content` to add to, an enum row's `.item` and a tab row's
-  `.tab` at an index.
+  `.tab` at an index, and with pages its `.panel`; a panel's `.start` is
+  its header, for a checkbox there.
+- `bevel.setWeight` sets a widget's share of a row (0: its own width, for
+  icon buttons beside a field), and `bevel.split` makes Blender's
+  property row: a right-aligned label, then the value.
 - `bevel.setTheme(app, bevel.Theme.light)` switches every widget, and maps the
   Blender theme onto siv's colour tokens so stock siv nodes match.
 
@@ -73,17 +77,20 @@ Widgets follow siv's conventions:
 
 | Area | Widgets |
 | --- | --- |
-| Layout | `column`, `row` (optionally joined, Blender's `align=True`), `box`, `separator`, `areaHeader` |
-| Basics | `label`, `button`, `toggle`, `checkbox`, `enumRow`, `progress`, `tooltip` |
-| Numbers | `number`, `slider`: drag with pointer lock, arrow clicks, typed values, Shift and Ctrl modifiers |
-| Text | `textField`, `searchField` around a siv editor, `hotkey` |
-| Menus | `menuBar`, `menuButton` with submenus, `dropdown`, `popover`, `openMenu`, `openPie`, `menuSearch` |
-| Panels | `panel` (collapsible, nested), `tabRow`, `sideTabs`, `listBox` with `listItem` and `treeItem` |
+| Layout | `column`, `row` (optionally joined, Blender's `align=True`), `split`, `grid`, `box`, `separator`, `areaHeader` |
+| Basics | `label`, `button`, `toggle` (icon on and off, flat), `checkbox`, `enumRow` (icons), `decorator`, `progress`, `tooltip` |
+| Numbers | `number`, `slider`, `vectorField`: drag with pointer lock, arrow clicks, typed values, Shift and Ctrl modifiers |
+| Text | `textField`, `searchField` around a siv editor, `pathField`, `hotkey` |
+| Menus | `menuBar`, `menuButton` with submenus, `dropdown` (icons), `popover`, `openMenu`, `openPie`, `menuSearch` |
+| Panels | `panel` (collapsible, nested, header widgets), `tabRow` (with pages), `sideTabs`, `listBox` with `listItem` and `treeItem` (toggle columns), `gridView`, `idSelector` |
 | Colour | `colorSwatch`, `colorPicker` (wheel or square; RGB, HSV, hex; alpha), `colorRamp`, `curveMapping`, `normalBall`, `histogram` |
 | Nodes | `nodeEditor`: move, select, box select, link, pick up and cut links, input fields, pan, zoom (wheel or touchpad pinch), grid snap, collapse |
 | Files | `fileBrowser`: bookmarks, path bar, filter, sizes, file name field |
 
-The demo has one page for each row, and a page showing every icon.
+The demo is BUI's component demo (`examples/components_demo.py`): every
+component on pages laid out like Blender's properties editor (Object,
+Modifiers, Material, Outliner, Preferences, a node editor), then a file
+browser and every icon. Q opens a pie menu.
 
 Not supported yet: dragging panels to reorder them, Blender's multi-value
 drag across number fields, the eyedropper, and thumbnails in the file
@@ -93,6 +100,8 @@ browser.
 
 ```
 src/theme.zig, theme_presets.zig   Blender's Dark and Light themes and metrics
+src/templates.zig                  vector fields, path fields and the ID selector, from widgets
+src/gridview.zig                   preview tiles
 src/face.zig                       a widget built from siv nodes: its base, text, icons, glyphs
 src/draw.zig                       state colours, and the shapes drawn on canvases and glyphs
 src/widget.zig                     state kept with nodes, hover and press, joined corners

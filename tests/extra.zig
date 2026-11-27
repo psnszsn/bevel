@@ -168,3 +168,68 @@ test "file browser: a one-character folder gets a separator" {
     try t.click(.button, "Open");
     try std.testing.expectEqualStrings("./a.zig", fb.chosen());
 }
+
+test "vector field: a label over joined X, Y, Z fields; a field's change is the vector's" {
+    var t = try h.Harness.init();
+    defer t.deinit();
+    var rec: h.Recorder = .{};
+    var txn = try siv.txnBegin(t.window);
+    const v = bevel.vectorField(txn, t.page, .{ .label = "Location", .value = &.{ 0, 1.25, 0 }, .suffix = " m" });
+    siv.on(txn, v, .change, h.Recorder.handler, null, &rec);
+    try siv.txnCommit(txn);
+    try t.settle();
+    _ = try t.find(.label, "Location");
+    const x = (try t.find(.spin_button, "X")).bounds;
+    const y = (try t.find(.spin_button, "Y")).bounds;
+    try std.testing.expectApproxEqAbs(x.y + x.height, y.y, 0.01); // joined
+    try std.testing.expectEqual(1.25, try siv.widgetGetValue(siv.widgetGetPart(v, .item, 1)));
+
+    txn = try siv.txnBegin(t.window);
+    siv.widgetSetDisabled(txn, v, true);
+    try siv.txnCommit(txn);
+    try t.settle();
+    try std.testing.expect((try t.find(.spin_button, "Z")).flags.disabled);
+}
+
+test "path field: typing reports the text, the folder button activates" {
+    var t = try h.Harness.init();
+    defer t.deinit();
+    var changed: h.Recorder = .{};
+    var browsed: h.Recorder = .{};
+    const txn = try siv.txnBegin(t.window);
+    const p = bevel.pathField(txn, t.page, .{ .label = "Fonts", .text = "//fonts/" });
+    siv.on(txn, p, .change, h.Recorder.handler, null, &changed);
+    siv.on(txn, p, .activate, h.Recorder.handler, null, &browsed);
+    try siv.txnCommit(txn);
+    try t.settle();
+    try t.click(.button, "Browse");
+    try std.testing.expectEqual(1, browsed.count);
+    try t.click(.text_input, "Fonts");
+    try siv.testType(t.window, "a");
+    try t.settle();
+    try std.testing.expect(changed.count >= 1);
+}
+
+test "ID selector: picking an item names it; unlink empties the name" {
+    var t = try h.Harness.init();
+    defer t.deinit();
+    var picked: h.Recorder = .{};
+    var actions: h.Recorder = .{};
+    const txn = try siv.txnBegin(t.window);
+    const id = bevel.idSelector(txn, t.page, .{ .items = &.{ "Material", "Metal", "Glass" }, .icon = .material });
+    siv.on(txn, id, .change, h.Recorder.handler, null, &picked);
+    siv.on(txn, id, .select, h.Recorder.handler, null, &actions);
+    try siv.txnCommit(txn);
+    try t.settle();
+
+    var buf: [64]u8 = undefined;
+    const name = siv.widgetGetPart(id, .item, 1);
+    try std.testing.expectEqualStrings("Material", bevel.fieldText(name, &buf));
+    // The browse button is as wide as its icon and chevron; the name takes the rest.
+    try std.testing.expect((try t.find(.combo_box, "Browse")).bounds.width < 2 * bevel.metrics.unit);
+
+    try t.click(.button, "Unlink");
+    try std.testing.expectEqual(1, actions.count);
+    try std.testing.expectEqual(@backingInt(bevel.IdAction.unlink), actions.index);
+    try std.testing.expectEqualStrings("", bevel.fieldText(name, &buf));
+}
