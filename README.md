@@ -2,7 +2,9 @@
 
 Blender's interface widgets (its look, metrics, themes and input rules) as
 a library for [siv](https://github.com/rockorager/siv), the retained-mode
-Wayland toolkit.
+Wayland toolkit. Ported from [BUI](https://github.com/ppmpreetham/BUI),
+itself a port of Blender's `editors/interface`; each file names the
+sources it follows.
 
 ![The demo's Object page in Blender's Dark theme: a data-block selector, Transform, Visibility and Viewport Display panels with vector fields, property rows with keyframe dots, icon toggles and checkboxes](docs/screenshot.png)
 
@@ -87,7 +89,7 @@ Widgets follow siv's conventions:
 | Nodes | `nodeEditor`: move, select, box select, link, pick up and cut links, input fields, pan, zoom (wheel or touchpad pinch), grid snap, collapse |
 | Files | `fileBrowser`: bookmarks, path bar, filter, sizes, file name field |
 
-The demo is BUI's component demo (`examples/components_demo.py`): every
+The demo is [BUI](https://github.com/ppmpreetham/BUI)'s component demo (`examples/components_demo.py`): every
 component on pages laid out like Blender's properties editor (Object,
 Modifiers, Material, Outliner, Preferences, a node editor), then a file
 browser and every icon. Q opens a pie menu.
