@@ -107,7 +107,7 @@ pub fn main(init: std.process.Init) !void {
     // Screenshots show the same folder on every machine.
     demo.files = try bevel.FileBrowser.init(init.gpa, init.io, if (shot_dir != null) build_options.icon_dir else demo.home);
     defer demo.files.deinit();
-    demo.window = try siv.windowCreate(app, .{ .title = "bevel: Blender components", .width = 520, .height = 900, .min_width = 400, .min_height = 300 });
+    demo.window = try siv.windowCreate(app, .{ .title = "bevel: Blender components", .width = 680, .height = 900, .min_width = 400, .min_height = 300 });
     try build(&demo);
 
     if (shot_dir) |dir| return screenshots(init.io, init.gpa, &demo, dir);

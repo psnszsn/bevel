@@ -6,7 +6,7 @@ Wayland toolkit. Ported from [BUI](https://github.com/ppmpreetham/BUI),
 itself a port of Blender's `editors/interface`; each file names the
 sources it follows.
 
-<img src="docs/object-page.png" width="400" alt="The demo's Object page in Blender's Dark theme: a data-block selector, Transform, Visibility and Viewport Display panels with vector fields, property rows with keyframe dots, icon toggles and checkboxes">
+<img src="docs/object.png" width="520" alt="The demo's Object page in Blender's Dark theme: a data-block selector, Transform, Visibility and Viewport Display panels with vector fields, property rows with keyframe dots, icon toggles and checkboxes">
 
 ## Build and run
 
