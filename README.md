@@ -6,19 +6,7 @@ Wayland toolkit. Ported from [BUI](https://github.com/ppmpreetham/BUI),
 itself a port of Blender's `editors/interface`; each file names the
 sources it follows.
 
-![The demo's Object page in Blender's Dark theme: a data-block selector, Transform, Visibility and Viewport Display panels with vector fields, property rows with keyframe dots, icon toggles and checkboxes](docs/screenshot.png)
-
-Widgets are built from siv's own nodes: a widget's base is a node whose
-background, border, corner radii and shadow are Blender's fill, outline,
-rounding and emboss line, holding text nodes, icons and the small shapes
-Blender draws (arrows, the checkmark). siv lays them out, shapes their
-text and repaints only what changed. The widgets that are drawings (the
-colour wheel, curves, the node editor) are siv canvases. Menus, dropdowns
-and popovers are `xdg_popup` surfaces.
-
-Blender's vertical shading of a widget's fill is left out: siv's fills
-are flat. The default Dark theme shades nothing; Light shades text
-fields, number fields, sliders and checkboxes slightly.
+<img src="docs/screenshot.png" width="400" alt="The demo's Object page in Blender's Dark theme: a data-block selector, Transform, Visibility and Viewport Display panels with vector fields, property rows with keyframe dots, icon toggles and checkboxes">
 
 ## Build and run
 
