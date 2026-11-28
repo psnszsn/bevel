@@ -7,6 +7,8 @@
         .siv = .{
             .url = "git+https://github.com/rockorager/siv#fb029d9f64fe438ec05d69e86a0ff3f87921a992",
             .hash = "siv-0.1.0-AYWGQrCoqwDaAdHuEd4j155nU2xTnIK12mCPyChr6zJP",
+            // Only for the demo and tests: applications bring their own siv.
+            .lazy = true,
         },
     },
     .paths = .{ "build.zig", "build.zig.zon", "src", "assets", "demo", "LICENSE", "README.md" },

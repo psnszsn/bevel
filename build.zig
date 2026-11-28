@@ -3,17 +3,13 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    const siv = b.dependency("siv", .{ .target = target, .optimize = optimize });
-    const siv_mod = siv.module("siv");
-    // The siv bevel is built against, for applications to import too.
-    b.modules.put(b.graph.arena, "siv", siv_mod) catch @panic("OOM");
-
+    // The application supplies siv:
+    // `bevel.module("bevel").addImport("siv", siv.module("siv"))`.
     const bevel = b.addModule("bevel", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{.{ .name = "siv", .module = siv_mod }},
     });
 
     // Blender's icons, for applications to find (`bevel.init`'s
@@ -21,7 +17,14 @@ pub fn build(b: *std.Build) void {
     const icons = b.path("assets/icons");
     b.addNamedLazyPath("icons", icons);
 
-    // The demo finds them in the source tree.
+    // The demo and tests are bevel's own, with siv fetched for them.
+    if (!b.isRoot()) return;
+    // bevel does not use siv-webview; skip building it.
+    const siv = b.lazyDependency("siv", .{ .target = target, .optimize = optimize, .webview = .false }) orelse return;
+    const siv_mod = siv.module("siv");
+    bevel.addImport("siv", siv_mod);
+
+    // The demo finds the icons in the source tree.
     const options = b.addOptions();
     options.addOptionPathDirectory("icon_dir", icons);
 
