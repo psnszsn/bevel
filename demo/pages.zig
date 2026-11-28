@@ -18,7 +18,7 @@ pub const tabs = [_]bevel.SideTab{
     .{ .icon = .material, .label = "Material" },
     .{ .icon = .outliner, .label = "Outliner" },
     .{ .icon = .preferences, .label = "Preferences" },
-    .{ .icon = .geometry_nodes, .label = "Nodes" },
+    .{ .icon = .nodetree, .label = "Nodes" },
     .{ .icon = .file_folder, .label = "Files" },
     .{ .icon = .image_data, .label = "Icons" },
 };
@@ -440,34 +440,35 @@ pub fn setTheme(demo: *Demo, light: bool) void {
 // ---------------------------------------------------------------------------
 // Nodes
 
-// Blender's node header colours: group, texture, converter, geometry.
-const NodeColor = @FieldType(N.Node, "color");
-const group_color: NodeColor = .{ .r = 0x3b, .g = 0x59, .b = 0x59 };
-const texture_color: NodeColor = .{ .r = 0x79, .g = 0x46, .b = 0x1d };
-const converter_color: NodeColor = .{ .r = 0x24, .g = 0x62, .b = 0x83 };
-const geometry_color: NodeColor = .{ .r = 0x1d, .g = 0x72, .b = 0x5e };
-
-var noise_in = [_]N.Socket{ .{ .name = "Scale", .value = 5 }, .{ .name = "Detail", .value = 2 }, .{ .name = "Roughness", .value = 0.5 } };
-var combine_in = [_]N.Socket{ .{ .name = "X", .value = 0 }, .{ .name = "Y", .value = 0 }, .{ .name = "Z", .value = 0 } };
-var setpos_in = [_]N.Socket{ .{ .name = "Geometry", .type = .geometry }, .{ .name = "Offset", .type = .vector } };
-var out_in = [_]N.Socket{.{ .name = "Geometry", .type = .geometry }};
-// BUI's locations, y up, moved into view with y down.
+var noise_in = [_]N.Socket{ .{ .name = "Vector", .type = .vector }, .{ .name = "Scale", .value = 5 }, .{ .name = "Detail", .value = 2 } };
+var ramp_in = [_]N.Socket{.{ .name = "Fac", .value = 0.5 }};
+var bump_in = [_]N.Socket{ .{ .name = "Strength", .value = 1 }, .{ .name = "Height", .value = 1 } };
+var bsdf_in = [_]N.Socket{
+    .{ .name = "Base Color", .type = .color },
+    .{ .name = "Metallic", .value = 0 },
+    .{ .name = "Roughness", .value = 0.5 },
+    .{ .name = "Normal", .type = .vector },
+};
+var out_in = [_]N.Socket{ .{ .name = "Surface", .type = .shader }, .{ .name = "Volume", .type = .shader } };
+var math_in = [_]N.Socket{ .{ .name = "Value", .value = 0.5 }, .{ .name = "Steps", .type = .int, .value = 4 } };
 var graph_nodes = [_]N.Node{
-    .{ .label = "Group Input", .x = 0, .y = 200, .color = group_color, .outputs = &.{.{ .name = "Geometry", .type = .geometry }} },
-    .{ .label = "Noise Texture", .x = 0, .y = 30, .color = texture_color, .inputs = &noise_in, .outputs = &.{ .{ .name = "Fac" }, .{ .name = "Color", .type = .color } } },
-    .{ .label = "Combine XYZ", .x = 150, .y = 10, .color = converter_color, .inputs = &combine_in, .outputs = &.{.{ .name = "Vector", .type = .vector }} },
-    .{ .label = "Set Position", .x = 280, .y = 200, .color = geometry_color, .inputs = &setpos_in, .outputs = &.{.{ .name = "Geometry", .type = .geometry }} },
-    .{ .label = "Group Output", .x = 430, .y = 200, .color = group_color, .inputs = &out_in },
+    .{ .label = "Noise Texture", .x = 0, .y = 60, .color = .{ .r = 0x79, .g = 0x46, .b = 0x1d }, .inputs = &noise_in, .outputs = &.{ .{ .name = "Fac" }, .{ .name = "Color", .type = .color } } },
+    .{ .label = "Color Ramp", .x = 200, .y = 20, .color = .{ .r = 0x1f, .g = 0x5b, .b = 0x7f }, .inputs = &ramp_in, .outputs = &.{.{ .name = "Color", .type = .color }} },
+    .{ .label = "Bump", .x = 200, .y = 150, .color = .{ .r = 0x3c, .g = 0x3c, .b = 0x83 }, .inputs = &bump_in, .outputs = &.{.{ .name = "Normal", .type = .vector }} },
+    .{ .label = "Principled BSDF", .x = 400, .y = 40, .width = 170, .color = .{ .r = 0x2b, .g = 0x65, .b = 0x2b }, .inputs = &bsdf_in, .outputs = &.{.{ .name = "BSDF", .type = .shader }} },
+    .{ .label = "Material Output", .x = 630, .y = 60, .color = .{ .r = 0x4d, .g = 0x12, .b = 0x12 }, .inputs = &out_in },
+    .{ .label = "Math", .x = 0, .y = 240, .color = .{ .r = 0x1f, .g = 0x5b, .b = 0x7f }, .inputs = &math_in, .outputs = &.{.{ .name = "Value" }}, .selected = true },
 };
 var graph_links: [32]N.Link = blk: {
     var links: [32]N.Link = undefined;
-    links[0] = .{ .from = 0, .out = 0, .to = 3, .in = 0 };
-    links[1] = .{ .from = 1, .out = 0, .to = 2, .in = 2 };
-    links[2] = .{ .from = 2, .out = 0, .to = 3, .in = 1 };
-    links[3] = .{ .from = 3, .out = 0, .to = 4, .in = 0 };
+    links[0] = .{ .from = 0, .out = 0, .to = 1, .in = 0 };
+    links[1] = .{ .from = 0, .out = 0, .to = 2, .in = 1 };
+    links[2] = .{ .from = 1, .out = 0, .to = 3, .in = 0 };
+    links[3] = .{ .from = 2, .out = 0, .to = 3, .in = 3 };
+    links[4] = .{ .from = 3, .out = 0, .to = 4, .in = 0 };
     break :blk links;
 };
-var graph: N.Graph = .{ .nodes = &graph_nodes, .links = &graph_links, .link_count = 4, .active = 3 };
+var graph: N.Graph = .{ .nodes = &graph_nodes, .links = &graph_links, .link_count = 5, .active = 5 };
 
 fn onGraph(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
     const changed = N.changedOf(e);
@@ -475,24 +476,9 @@ fn onGraph(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c
     return .handled;
 }
 
-fn onEditorMenu(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
-    const names = [_][]const u8{ "Frame All", "All", "Math", "Mix" };
-    demoOf(user_data).setStatus("Editor: {s}", .{names[@min(e.index, names.len - 1)]});
-    return .handled;
-}
-
-const view_items = [_]bevel.MenuItem{.{ .label = "Frame All", .id = 0 }};
-const select_items = [_]bevel.MenuItem{.{ .label = "All", .id = 1 }};
-const add_items = [_]bevel.MenuItem{ .{ .label = "Math", .id = 2 }, .{ .label = "Mix", .id = 3 } };
-
-/// A Geometry Node Editor area (`nodes_page`).
 fn nodesPage(demo: *Demo, txn: siv.Txn, parent: siv.Node) void {
     const header = bevel.areaHeader(txn, parent);
-    _ = bevel.label(txn, header, .{ .label = "Geometry Node Editor", .icon = .geometry_nodes });
-    const bar = bevel.menuBar(txn, header);
-    inline for (.{ .{ "View", &view_items }, .{ "Select", &select_items }, .{ "Add", &add_items } }) |m| {
-        siv.on(txn, bevel.menuButton(txn, bar, .{ .label = m[0], .items = m[1] }), .select, onEditorMenu, null, demo);
-    }
+    _ = bevel.label(txn, header, .{ .label = "Drag nodes and sockets. Middle drag or two fingers pan, wheel or pinch zooms, Ctrl+right drag cuts links." });
     const editor = bevel.nodeEditor(txn, parent, .{ .graph = &graph });
     siv.setLayout(txn, editor, .{ .grow = 1 });
     siv.on(txn, editor, .change, onGraph, null, demo);
