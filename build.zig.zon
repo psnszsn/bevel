@@ -9,5 +9,5 @@
             .hash = "siv-0.1.0-AYWGQrCoqwDaAdHuEd4j155nU2xTnIK12mCPyChr6zJP",
         },
     },
-    .paths = .{ "build.zig", "build.zig.zon", "src", "demo", "LICENSE", "README.md" },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "assets", "demo", "LICENSE", "README.md" },
 }

@@ -1,9 +1,10 @@
 //! bevel: Blender-style widgets for siv.
 //!
-//! Call `init` once after creating the application, then build widgets in
-//! transactions like siv's own:
+//! Call `init` once after creating the application, with the directory of
+//! Blender's icons (this package's `icons` path, `namedLazyPath("icons")`),
+//! then build widgets in transactions like siv's own:
 //!
-//!     try bevel.init(app, .{ .icon_dir = "assets/icons" });
+//!     try bevel.init(app, .{ .icon_dir = icon_dir });
 //!     const col = bevel.column(txn, root, .{});
 //!     const save = bevel.button(txn, col, .{ .label = "Save" });
 //!     siv.on(txn, save, .activate, onSave, null, ctx);

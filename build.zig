@@ -5,6 +5,8 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const siv = b.dependency("siv", .{ .target = target, .optimize = optimize });
     const siv_mod = siv.module("siv");
+    // The siv bevel is built against, for applications to import too.
+    b.modules.put(b.graph.arena, "siv", siv_mod) catch @panic("OOM");
 
     const bevel = b.addModule("bevel", .{
         .root_source_file = b.path("src/root.zig"),
@@ -14,9 +16,14 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "siv", .module = siv_mod }},
     });
 
-    // The demo finds Blender's icons in the source tree.
+    // Blender's icons, for applications to find (`bevel.init`'s
+    // `icon_dir`): `dependency.namedLazyPath("icons")`.
+    const icons = b.path("assets/icons");
+    b.addNamedLazyPath("icons", icons);
+
+    // The demo finds them in the source tree.
     const options = b.addOptions();
-    options.addOptionPathDirectory("icon_dir", b.path("assets/icons"));
+    options.addOptionPathDirectory("icon_dir", icons);
 
     const exe = b.addExecutable(.{
         .name = "bevel-demo",

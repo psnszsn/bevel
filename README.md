@@ -23,12 +23,27 @@ The first build compiles siv and its dependencies and takes a few minutes.
 
 ## Using it
 
+`zig fetch --save git+https://github.com/psnszsn/bevel`, then in
+`build.zig` import the module and find Blender's icons:
+
+```zig
+const bevel = b.dependency("bevel", .{ .target = target, .optimize = optimize });
+exe.root_module.addImport("bevel", bevel.module("bevel"));
+exe.root_module.addImport("siv", bevel.module("siv")); // the siv bevel uses
+// Where the icons are while you build and run with zig build:
+const options = b.addOptions();
+options.addOptionPathDirectory("icon_dir", bevel.namedLazyPath("icons"));
+exe.root_module.addImport("build_options", options.createModule());
+// Or install them beside the program, in share/bevel/icons:
+b.installDirectory(.{ .source_dir = bevel.namedLazyPath("icons"), .install_dir = .prefix, .install_subdir = "share/bevel/icons" });
+```
+
 ```zig
 const siv = @import("siv");
 const bevel = @import("bevel");
 
 const app = try siv.appCreate(null);
-try bevel.init(app, .{ .icon_dir = "assets/icons" });
+try bevel.init(app, .{ .icon_dir = @import("build_options").icon_dir });
 const window = try siv.windowCreate(app, .{ .title = "Hello", .width = 320, .height = 200 });
 
 const txn = try siv.txnBegin(window);
