@@ -2,11 +2,11 @@
     .name = .bevel,
     .version = "0.1.0",
     .fingerprint = 0x25da7272ababc79a,
-    .minimum_zig_version = "0.17.0",
+    .minimum_zig_version = "0.18.0-dev.1186+9dd2c8c88",
     .dependencies = .{
         .siv = .{
-            .url = "git+https://github.com/rockorager/siv#fb029d9f64fe438ec05d69e86a0ff3f87921a992",
-            .hash = "siv-0.1.0-AYWGQrCoqwDaAdHuEd4j155nU2xTnIK12mCPyChr6zJP",
+            .url = "git+https://github.com/psnszsn/siv?ref=zig-0.18#93f45485d6e3c8a8f90a96057676ddddebecb2b6",
+            .hash = "siv-0.1.0-AYWGQuTfawFoyPiD2aOB8O-KEhdUmjkNAHT7Qko-BgSr",
             // Only for the demo and tests: applications bring their own siv.
             .lazy = true,
         },

@@ -10,7 +10,7 @@ sources it follows.
 
 ## Build and run
 
-Needs Zig 0.17 and the development files for Wayland, xkbcommon,
+Needs Zig 0.18.0-dev.1186+9dd2c8c88 and the development files for Wayland, xkbcommon,
 Fontconfig and Vulkan; the flake provides them.
 
 ```sh

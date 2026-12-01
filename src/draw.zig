@@ -48,7 +48,7 @@ pub const Rect = struct {
 
 /// Which corners of a widget are rounded.  Widgets joined in an align group
 /// keep only their outer corners.
-pub const Corners = packed struct {
+pub const Corners = bitpack struct {
     tl: bool = true,
     tr: bool = true,
     br: bool = true,
@@ -86,7 +86,7 @@ pub const Corners = packed struct {
 };
 
 /// Blender's `UI_STATE_*` / `UI_SELECT` button flags.
-pub const Flags = packed struct {
+pub const Flags = bitpack struct {
     hover: bool = false,
     select: bool = false,
     disabled: bool = false,

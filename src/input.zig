@@ -13,7 +13,7 @@
 const std = @import("std");
 const siv = @import("siv");
 
-pub const Mods = packed struct {
+pub const Mods = bitpack struct {
     shift: bool = false,
     ctrl: bool = false,
     alt: bool = false,

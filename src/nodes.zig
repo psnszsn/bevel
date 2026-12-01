@@ -212,7 +212,7 @@ pub const Graph = struct {
 };
 
 /// What the user changed, as the bits of a `change` event's index.
-pub const Changed = packed struct(u32) {
+pub const Changed = bitpack struct(u32) {
     links: bool = false,
     moved: bool = false,
     selection: bool = false,
