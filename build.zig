@@ -18,7 +18,7 @@ pub fn build(b: *std.Build) void {
     b.addNamedLazyPath("icons", icons);
 
     // The demo and tests are bevel's own, with siv fetched for them.
-    if (!b.isRoot()) return;
+    if (!b.package.isRoot()) return;
     // bevel does not use siv-webview; skip building it.
     const siv = b.lazyDependency("siv", .{ .target = target, .optimize = optimize, .webview = .false }) orelse return;
     const siv_mod = siv.module("siv");

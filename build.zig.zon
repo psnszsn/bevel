@@ -2,11 +2,11 @@
     .name = .bevel,
     .version = "0.1.0",
     .fingerprint = 0x25da7272ababc79a,
-    .minimum_zig_version = "0.18.0-dev.1186+9dd2c8c88",
+    .minimum_zig_version = "0.18.0-dev.1813+f034c7617",
     .dependencies = .{
         .siv = .{
-            .url = "git+https://github.com/psnszsn/siv?ref=zig-0.18#93f45485d6e3c8a8f90a96057676ddddebecb2b6",
-            .hash = "siv-0.1.0-AYWGQuTfawFoyPiD2aOB8O-KEhdUmjkNAHT7Qko-BgSr",
+            .url = "git+https://github.com/psnszsn/siv?ref=zig-0.18#d685f3375cc23adaecbe6d63703eaeb967a25ef0",
+            .hash = "siv-0.1.0-AYWGQuplcwEufwTulAZzNgEe2XTFATZSYG5agzH7erqt",
             // Only for the demo and tests: applications bring their own siv.
             .lazy = true,
         },
