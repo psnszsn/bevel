@@ -45,6 +45,34 @@ const Field = struct {
         if (release) try siv.testPointerButton(win, .primary, false);
         try self.t.settle();
     }
+
+    /// Turns the wheel over the field with Ctrl held; negative `dy` is up.
+    fn ctrlWheel(self: *Field, name: []const u8, dy: f32) !void {
+        const c = try self.t.center(self.role, name);
+        const win = self.t.window;
+        try siv.testPointerMove(win, c[0], c[1]);
+        try siv.testModifiers(win, .{ .ctrl = true });
+        try siv.testScroll(win, 0, dy);
+        try siv.testModifiers(win, .{});
+        try self.t.settle();
+    }
+
+    /// Every arrow key and both directions of Ctrl+wheel move by `step`.
+    fn expectStep(self: *Field, name: []const u8, step: f64) !void {
+        const start = try self.value();
+        const count = self.rec.count;
+        try siv.nodeFocus(self.node);
+        const keys = [_]struct { siv.Key, f64 }{ .{ .right, 1 }, .{ .up, 2 }, .{ .left, 1 }, .{ .down, 0 } };
+        for (keys) |k| {
+            try self.t.key(k[0]);
+            try std.testing.expectApproxEqAbs(start + k[1] * step, try self.value(), 1e-9);
+        }
+        try self.ctrlWheel(name, -1);
+        try std.testing.expectApproxEqAbs(start + step, try self.value(), 1e-9);
+        try self.ctrlWheel(name, 1);
+        try std.testing.expectApproxEqAbs(start, try self.value(), 1e-9);
+        try std.testing.expectEqual(count + 6, self.rec.count);
+    }
 };
 
 test "number: dragging changes the value by one step per pixel" {
@@ -136,6 +164,40 @@ test "slider: dragging follows the pointer across the width" {
     // 60 pixels less the 3 that start the drag, over the slider's width.
     try std.testing.expectApproxEqAbs(0.5 + 57.0 / b.width, try f.value(), 0.002);
     try std.testing.expectApproxEqAbs(try f.value(), (try f.t.find(.slider, "Roughness")).value_now, 1e-9);
+}
+
+test "slider: the arrow keys and Ctrl+wheel move by the given step" {
+    var f: Field = undefined;
+    try f.init(.{ .label = "Size", .value = 2, .min = 0, .max = 10, .step = 0.5 }, true);
+    defer f.t.deinit();
+    try f.expectStep("Size", 0.5);
+    // A step given later counts as well.
+    const txn = try siv.txnBegin(f.t.window);
+    siv.widgetSetRange(txn, f.node, 0, 10, 0.25);
+    try siv.txnCommit(txn);
+    try f.expectStep("Size", 0.25);
+}
+
+test "slider: without a step, the arrow keys and Ctrl+wheel move by 0.01" {
+    // As in siv's sliders, 0 is no step.
+    for ([_]?f64{ null, 0 }) |step| {
+        var f: Field = undefined;
+        try f.init(.{ .label = "Roughness", .value = 0.5, .step = step }, true);
+        defer f.t.deinit();
+        try f.expectStep("Roughness", 0.01);
+    }
+}
+
+test "slider: the arrow keys and Ctrl+wheel move an integer by 1" {
+    var f: Field = undefined;
+    try f.init(.{ .label = "Samples", .value = 50, .integer = true }, true);
+    defer f.t.deinit();
+    try f.expectStep("Samples", 1);
+    // Less than 1 would round back to the same value.
+    const txn = try siv.txnBegin(f.t.window);
+    siv.widgetSetRange(txn, f.node, 0, 100, 0.25);
+    try siv.txnCommit(txn);
+    try f.expectStep("Samples", 1);
 }
 
 test "number: the value can be set from code without a report" {

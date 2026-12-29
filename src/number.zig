@@ -37,7 +37,9 @@ pub const NumberOptions = struct {
     value: f64 = 0,
     min: ?f64 = null,
     max: ?f64 = null,
-    /// Change per pixel dragged and per arrow click.  Integers step by 1.
+    /// Change per pixel dragged, arrow click, arrow key and Ctrl+wheel; 0.1
+    /// unless given.  A slider's drag follows the pointer instead, and its
+    /// keys and wheel move by 0.01 unless given.  Integers step by 1.
     step: ?f64 = null,
     /// Decimals shown.
     precision: u8 = 3,
@@ -285,7 +287,6 @@ const Number = struct {
     fn onKey(user_data: ?*anyopaque, _: siv.Node, e: *const siv.Event) callconv(.c) siv.EventResult {
         const self = widget.cast(Number, user_data);
         if (self.core.disabled or !e.flags.pressed) return .pass;
-        const step: f64 = if (!self.spec.slider) self.spec.step else if (self.spec.integer) 1 else 0.01;
         switch (e.keysym) {
             .@"return", .kp_enter => self.beginText(e.window),
             .escape => {
@@ -293,8 +294,8 @@ const Number = struct {
                 self.cancel(e.window);
             },
             .backspace => self.userSet(e.window, self.default orelse return .pass),
-            .right, .up => self.userSet(e.window, self.value + step),
-            .left, .down => self.userSet(e.window, self.value - step),
+            .right, .up => self.userSet(e.window, self.value + self.spec.step),
+            .left, .down => self.userSet(e.window, self.value - self.spec.step),
             else => {
                 if (@backingInt(e.keysym) == '-') {
                     self.userSet(e.window, -self.value);
@@ -312,8 +313,7 @@ const Number = struct {
         const self = widget.cast(Number, user_data);
         if (self.core.disabled or !e.modifiers.ctrl or e.dy == 0) return .pass;
         const dir: f64 = if (e.dy < 0) 1 else -1;
-        const step: f64 = if (!self.spec.slider) self.spec.step else if (self.spec.integer) 1 else 0.01;
-        self.userSet(e.window, self.value + dir * step);
+        self.userSet(e.window, self.value + dir * self.spec.step);
         return .handled;
     }
 
@@ -359,7 +359,8 @@ const Number = struct {
         }
         self.spec.min = min;
         self.spec.max = max;
-        if (step > 0) self.spec.step = step;
+        // Less than 1 would round an integer back to the value it had.
+        if (step > 0) self.spec.step = if (self.spec.integer) @max(1, step) else step;
         self.value = self.spec.clamp(self.value);
         self.apply(txn);
     }
@@ -539,11 +540,13 @@ fn build(txn: siv.Txn, parent: siv.Node, o: NumberOptions, is_slider: bool) siv.
     if (is_slider) {
         spec.min = 0;
         spec.max = if (o.integer) 100 else 1;
+        if (!o.integer) spec.step = 0.01;
     }
     if (o.min) |m| spec.min = m;
     if (o.max) |m| spec.max = m;
     if (!o.integer) if (o.step) |s| {
-        spec.step = s;
+        // As in siv's sliders, 0 is no step.
+        if (s > 0 or !is_slider) spec.step = s;
     };
     spec.degrees = std.mem.indexOf(u8, o.suffix, "°") != null;
     // As siv's own sliders: finite numbers, an ordered range, a step that
